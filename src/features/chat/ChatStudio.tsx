@@ -105,7 +105,7 @@ import {
   VOICE_LANGUAGES,
   type VoiceLanguageCode,
 } from '@/services/media/voice';
-import { computeContextBudget } from '@/core/runtime/contextBudget';
+import { computeContextBudget, trimMessagesToContext } from '@/core/runtime/contextBudget';
 import { routeDeterministicIntent } from '@/core/runtime/intentRouter';
 import type { ExecutionTaskStep } from '@/core/schemas';
 import { ContextBudgetCard } from '@/components/application/enterprise/ContextBudgetCard';
@@ -1510,13 +1510,23 @@ export default function ChatStudio({
     inferStartedAtRef.current = performance.now();
     setIsGenerating(true);
 
-    // Keep recent 8 turns so context prefill & Live Cloud HTTP payloads remain fast
+    // Keep recent 8 turns so context prefill & Live Cloud HTTP payloads remain fast,
+    // then token-trim to the active backend's window so Ollama/LM Studio/local
+    // models never reject with "request exceeds context size".
     const recentHistory = previousHistory.slice(-8);
-    const apiMessages = [
-      { role: 'system' as const, content: systemContent },
-      ...recentHistory.map((m) => ({ role: m.role, content: m.content })),
-      { role: 'user' as const, content: userText },
-    ];
+    const requestContextSize =
+      backend === 'local-server'
+        ? Math.max(settings.cpuContextSize, 4096)
+        : settings.cpuContextSize;
+    const apiMessages = trimMessagesToContext(
+      [
+        { role: 'system' as const, content: systemContent },
+        ...recentHistory.map((m) => ({ role: m.role, content: m.content })),
+        { role: 'user' as const, content: userText },
+      ],
+      requestContextSize,
+      tokenLimit
+    );
 
     if (backend === 'local-server') {
       const controller = new AbortController();
@@ -1542,6 +1552,7 @@ export default function ChatStudio({
           messages: apiMessages,
           temperature,
           maxTokens: tokenLimit,
+          contextSize: requestContextSize,
           signal: controller.signal,
           onToken: (textSoFar) => {
             latestBuffered = textSoFar;
@@ -1878,7 +1889,9 @@ export default function ChatStudio({
         currentPromptText: prompt,
         reservedOutputTokens: RESPONSE_LENGTH_TOKENS[settings.responseLength],
         maxContextTokens:
-          modelMode === 'local-server' ? 16384 : settings.cpuContextSize,
+          modelMode === 'local-server'
+            ? Math.max(settings.cpuContextSize, 4096)
+            : settings.cpuContextSize,
       }),
     [
       attachedFiles,

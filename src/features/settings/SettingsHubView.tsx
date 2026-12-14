@@ -693,19 +693,29 @@ export default function SettingsHubView({
             </label>
 
             <label className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">
-              CPU Model Context Window
+              Model Context Window
               <select
                 value={settings.cpuContextSize}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const v = Number(e.target.value);
                   updateSettings({
-                    cpuContextSize: Number(e.target.value) === 2048 ? 2048 : 1024,
-                  })
-                }
+                    cpuContextSize:
+                      v === 16384 || v === 8192 || v === 4096 || v === 2048 ? v : 1024,
+                  });
+                }}
                 className="rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-2 text-body-2-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring"
               >
-                <option value={1024}>1024 tokens (Faster prefill &amp; lower RAM)</option>
-                <option value={2048}>2048 tokens (Longer documents &amp; history)</option>
+                <option value={1024}>1024 tokens (Fastest prefill &amp; lower RAM)</option>
+                <option value={2048}>2048 tokens (Default — short chats)</option>
+                <option value={4096}>4096 tokens (Documents + history)</option>
+                <option value={8192}>8192 tokens (Local server / RAG heavy)</option>
+                <option value={16384}>16384 tokens (PC Ollama / LM Studio)</option>
               </select>
+              <span className="text-caption-2-regular text-text-tertiary">
+                Applies to local .gguf (WASM), Ollama/LM Studio (sent as context
+                length), and the context budget meter. Larger windows use more
+                RAM and slower prefill on weak devices.
+              </span>
             </label>
           </section>
 

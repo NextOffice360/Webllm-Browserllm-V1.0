@@ -64,6 +64,20 @@ export function describeLocalServerHttpError(
   }
 
   const platformContext = title ? ` (${title})` : '';
+  // Context-window rejection (Ollama/llama.cpp: "request exceeds the
+  // available context size", OpenAI: "maximum context length") — usually
+  // HTTP 400, occasionally streamed mid-response. Detect by keywords so the
+  // user gets the fix (bigger window / shorter prompt) instead of raw text.
+  const combined = `${body} ${detail}`.toLowerCase();
+  if (
+    combined.includes('exceeds') ||
+    combined.includes('context size') ||
+    combined.includes('context length') ||
+    combined.includes('context window') ||
+    combined.includes('too many tokens')
+  ) {
+    return `Your prompt + attached documents exceed this model's context window (HTTP ${status}). Fix: 1) Settings → increase Model Context Window to 8192 or 16384. 2) Remove large KB attachments/@ sources or start a new chat to clear history. LocalMind now auto-trims older turns, but very large files still need a bigger window. Server said: ${(detail || shortBody).slice(0, 200)}`;
+  }
   if (status === 401 || status === 403) {
     return `Server rejected the request (HTTP ${status})${platformContext}. Check the API key in Settings → AI Engine & Speed, and make sure this origin is allowed (Ollama: OLLAMA_ORIGINS="*").${detail ? ` Server said: ${detail.slice(0, 160)}` : ''}`;
   }
@@ -200,6 +214,8 @@ export interface StreamLocalChatParams {
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
   temperature: number;
   maxTokens: number;
+  /** Requested context window sent as Ollama `num_ctx` / OpenAI `context_length` hints. */
+  contextSize?: number;
   signal?: AbortSignal;
   onToken: (accumulatedText: string) => void;
   onStats?: (stats: LocalChatStreamStats) => void;
@@ -254,6 +270,7 @@ export async function streamLocalServerChat({
   messages,
   temperature,
   maxTokens,
+  contextSize,
   signal,
   onToken,
   onStats,
@@ -271,6 +288,10 @@ export async function streamLocalServerChat({
   const endpoint = resolveLocalServerEndpoint(settings.baseUrl, settings.kind, 'chat');
   const includeThinking = settings.includeThinking !== false;
 
+  // Ollama enforces its server-side default (2048) unless num_ctx is sent,
+  // which is what produced "request exceeds context size (2048)". Always
+  // request at least the prompt + output budget, floored by the user setting.
+  const ctxHint = Math.max(2048, contextSize ?? 4096);
   const body =
     settings.kind === 'ollama'
       ? {
@@ -278,7 +299,7 @@ export async function streamLocalServerChat({
           messages,
           stream: true,
           keep_alive: '15m',
-          options: { temperature, num_predict: maxTokens },
+          options: { temperature, num_predict: maxTokens, num_ctx: ctxHint },
         }
       : {
           model,
@@ -286,6 +307,7 @@ export async function streamLocalServerChat({
           stream: true,
           temperature,
           max_tokens: maxTokens,
+          context_length: ctxHint,
         };
 
   const startedAt = performance.now();

@@ -8,8 +8,10 @@ import {
 import {
   computeContextBudget,
   estimateTokens,
+  trimMessagesToContext,
 } from '../src/core/runtime/contextBudget.ts';
 import {
+  describeLocalServerHttpError,
   pingLocalServerLatency,
   resolveLocalServerEndpoint,
   streamLocalServerChat,
@@ -230,4 +232,49 @@ test('separateThinkingFromResponse separates <think>, legacy <details>, and orph
   assert.equal(parsedStreaming.thinking, 'Analyzing Urdu prompt');
   assert.equal(parsedStreaming.answer, '');
   assert.equal(parsedStreaming.isThinkingStreaming, true);
+});
+
+test('trimMessagesToContext fits oversized prompts into a 2048 window (Ollama default)', () => {
+  const hugeSystem = `You are an expert assistant.\n\n${'Catalog context line with SKU pricing details. '.repeat(400)}`;
+  const msgs = [
+    { role: 'system' as const, content: hugeSystem },
+    { role: 'user' as const, content: 'Summarize the catalog' },
+    { role: 'assistant' as const, content: 'Here is the summary.' },
+    { role: 'user' as const, content: 'اب اردو میں خلاصہ بتائیں' },
+  ];
+  const trimmed = trimMessagesToContext(msgs, 2048, 256);
+  const total = trimmed.reduce((s, m) => s + estimateTokens(m.content) + 4, 0);
+  assert.ok(total <= 2048 - 256, `expected <= ${2048 - 256} tokens, got ${total}`);
+  // Latest user turn and a system prompt always survive trimming.
+  assert.equal(trimmed[trimmed.length - 1].content, 'اب اردو میں خلاصہ بتائیں');
+  assert.equal(trimmed[0].role, 'system');
+  assert.ok(trimmed[0].content.length < hugeSystem.length);
+
+  // Small conversations pass through untouched.
+  const small = [
+    { role: 'system' as const, content: 'Be helpful.' },
+    { role: 'user' as const, content: 'Hi' },
+  ];
+  assert.deepEqual(trimMessagesToContext(small, 2048, 256), small);
+});
+
+test('describeLocalServerHttpError explains context overflow, 502 tunnel and 401 key errors', () => {
+  const ctx = describeLocalServerHttpError(
+    400,
+    '{"error":{"message":"request (2119 tokens) exceeds the available context size (2048 tokens), try increasing it"}}',
+    'http://127.0.0.1:11434'
+  );
+  assert.match(ctx, /context window/i);
+  assert.match(ctx, /8192|16384/);
+
+  const gw = describeLocalServerHttpError(
+    502,
+    '{"title":"Error 502: Bad gateway","detail":"origin overloaded"}',
+    'https://discusses-tennis-observed-throws.trycloudflare.com'
+  );
+  assert.match(gw, /unreachable|tunnel/i);
+  assert.match(gw, /127\.0\.0\.1/);
+
+  const auth = describeLocalServerHttpError(401, '{"error":{"message":"invalid api key"}}', 'https://api.example.com');
+  assert.match(auth, /API key|OLLAMA_ORIGINS/);
 });

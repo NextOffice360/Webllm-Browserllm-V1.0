@@ -11,6 +11,55 @@ export function estimateTokens(text: string): number {
   return Math.ceil(ascii / 4 + nonAscii / 2.2);
 }
 
+export interface ChatApiMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * Trims a prepared message list so its estimated tokens fit the model's
+ * context window minus the reserved output budget. Oldest history turns are
+ * dropped first; the system message and the latest user prompt are kept
+ * whole when they alone fit, otherwise the system body is truncated from
+ * the end (RAG/attachment tail) so a send never fails with a server-side
+ * "request exceeds context size" rejection.
+ */
+export function trimMessagesToContext(
+  messages: ChatApiMessage[],
+  maxContextTokens: number,
+  reservedOutputTokens: number
+): ChatApiMessage[] {
+  const budget = Math.max(256, maxContextTokens - Math.max(64, reservedOutputTokens));
+  const tokenTotal = (list: ChatApiMessage[]) =>
+    list.reduce((sum, m) => sum + estimateTokens(m.content) + 4, 0);
+  if (messages.length === 0 || tokenTotal(messages) <= budget) return messages;
+
+  const result = [...messages];
+  // Drop oldest non-system turns first (keep system + latest user turn).
+  while (result.length > 2 && tokenTotal(result) > budget) {
+    const idx = result.findIndex((_m, i) => i > 0 && i < result.length - 1);
+    if (idx === -1) break;
+    result.splice(idx, 1);
+  }
+  // Still over: truncate the system message tail (RAG/attachment context).
+  if (tokenTotal(result) > budget && result[0]?.role === 'system') {
+    const overhead =
+      result.slice(1).reduce((sum, m) => sum + estimateTokens(m.content) + 4, 0) + 64;
+    const sysBudgetTokens = Math.max(64, budget - overhead);
+    const sys = result[0].content;
+    // ~4 chars/token is the generous Latin estimate; Urdu packs tighter, so
+    // char-budgeting at 3.2 chars/token stays conservative for both scripts.
+    const maxChars = Math.max(256, Math.floor(sysBudgetTokens * 3.2));
+    if (sys.length > maxChars) {
+      result[0] = {
+        role: 'system',
+        content: `${sys.slice(0, maxChars)}\n[...truncated to fit context window...]`,
+      };
+    }
+  }
+  return result;
+}
+
 export interface ContextBudgetInput {
   systemText: string;
   pinnedSourcesText: string;

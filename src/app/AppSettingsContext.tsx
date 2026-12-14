@@ -128,7 +128,7 @@ export interface AppSettings {
   ttsVoiceUri: string;
   ocrLang: OcrLanguagePreset;
   responseLength: ResponseLengthPreset;
-  cpuContextSize: 1024 | 2048;
+  cpuContextSize: 1024 | 2048 | 4096 | 8192 | 16384;
   highContrast: boolean;
   fontScale: FontScalePreset;
   accentTheme: AccentThemeKey;

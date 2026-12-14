@@ -317,3 +317,31 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
    ```
 3. Dev server live: `http://127.0.0.1:5173/` HTTP 200, Vite HMR applied all edits cleanly.
 
+
+---
+
+## [2026-12-14 Context Window Overflow Fix — "request (2119 tokens) exceeds the available context size (2048 tokens)"]
+
+### Verbatim User Input
+> request (2119 tokens) exceeds the available context size (2048 tokens), try increasing it
+
+### Root Cause Diagnosis & Implemented Fixes
+1. **Ollama server-side default enforced (`src/services/ai/localServerClient.ts`):**
+   - Root cause: The Ollama chat payload never sent `num_ctx`, so Ollama enforced its 2048-token default regardless of the UI's 16384 budget estimate (`ChatStudio.tsx` `maxContextTokens: modelMode === 'local-server' ? 16384 : ...`). Our prompt (system + RAG + attachments + 8-turn history) reached 2119 tokens and was rejected server-side.
+   - Fix: `streamLocalServerChat` now accepts `contextSize` and always sends `options.num_ctx` (Ollama) / `context_length` (OpenAI-compatible), floored at 2048 and by the user setting.
+2. **Context setting capped at 2048 (`src/app/AppSettingsContext.tsx`, `src/features/settings/SettingsHubView.tsx`):**
+   - Root cause: `cpuContextSize: 1024 | 2048` with only two `<option>`s — users could not raise the window even when told to.
+   - Fix: widened to `1024 | 2048 | 4096 | 8192 | 16384` with labelled options (4096 documents+history, 8192 local-server/RAG, 16384 PC Ollama/LM Studio). Applies to wllama .gguf load, Ollama `num_ctx`, and the budget meter.
+3. **No pre-send token budget (`src/core/runtime/contextBudget.ts`, `src/features/chat/ChatStudio.tsx`):**
+   - Root cause: `apiMessages` was built unconditionally (system + last 8 turns + prompt); a 3500-char attachment plus KB chunks alone can exceed 2048.
+   - Fix: new `trimMessagesToContext(messages, maxCtx, reservedOutput)` — drops oldest non-system turns first, then truncates the system/RAG tail, always keeping system + latest user turn. Applied to **all** backends (local-server, WebLLM, wllama, WASM) in `handleSend`. Local-server window = `max(cpuContextSize, 4096)`; budget meter aligned to the same value.
+4. **Actionable error text (`src/services/ai/localServerClient.ts`):**
+   - `describeLocalServerHttpError` now keyword-detects context rejections (`exceeds`, `context size/length/window`, `too many tokens`) on HTTP 400 and returns: increase Model Context Window to 8192/16384, remove attachments/@ sources, or start a new chat — instead of raw server JSON.
+
+### Verification (actual observed output)
+- `pnpm test`: **10/10 pass** (2 new: `trimMessagesToContext` fits a 4736-token prompt into 2048 keeping latest Urdu turn; `describeLocalServerHttpError` explains context overflow / 502 tunnel / 401).
+- `pnpm run build`: exit 0, built in 5.76s, deploy packages regenerated.
+- Dev server: HTTP 200 at http://127.0.0.1:5173/ with HMR applied.
+
+### User action
+For Ollama/LM Studio on PC: Settings → Model Context Window = **8192 or 16384**. The app now also auto-trims, so normal chats will no longer hit the 2048 wall even at the default.
