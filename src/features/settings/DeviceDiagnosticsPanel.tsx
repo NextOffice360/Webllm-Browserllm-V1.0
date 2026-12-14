@@ -71,18 +71,52 @@ export default function DeviceDiagnostics({
               <div
                 className={cx(
                   'mt-1.5 text-headline-semibold',
-                  capabilities.webgpuAvailable ? 'text-emerald-500' : 'text-amber-500'
+                  capabilities.gpuReport.runtimeReady ? 'text-emerald-500' : 'text-amber-500'
                 )}
               >
-                {capabilities.webgpuAvailable
+                {capabilities.gpuReport.runtimeReady
                   ? capabilities.shaderF16
-                    ? 'WebGPU Fast (FP16)'
-                    : 'WebGPU Standard (F32)'
-                  : 'CPU Mode (WASM)'}
+                    ? 'WebGPU Ready (FP16)'
+                    : 'WebGPU Ready (F32)'
+                  : capabilities.gpuReport.detected
+                    ? 'GPU Rendering · CPU Inference'
+                    : 'CPU Mode (WASM)'}
               </div>
-              <p className="mt-1 truncate text-caption-1-regular text-text-secondary" title={capabilities.gpuDescription}>
-                {capabilities.gpuDescription}
+              <p className="mt-1 text-caption-1-regular text-text-secondary" title={capabilities.gpuReport.detail}>
+                {capabilities.gpuReport.detail}
               </p>
+              <ul className="mt-2 space-y-1 text-caption-2-regular text-text-secondary">
+                <li>
+                  GPU detected:{' '}
+                  <strong className="text-text-primary">
+                    {capabilities.gpuReport.detected ? (capabilities.gpuReport.renderer ?? 'Yes') : 'No'}
+                  </strong>
+                </li>
+                <li>
+                  WebGPU API:{' '}
+                  <strong className="text-text-primary">{capabilities.gpuReport.webgpuApi ? 'Present' : 'Absent'}</strong>
+                  {' · Adapter: '}
+                  <strong className="text-text-primary">
+                    {capabilities.gpuReport.adapter
+                      ? (capabilities.gpuReport.adapterName ?? 'Yes')
+                      : 'None returned'}
+                  </strong>
+                </li>
+                <li>
+                  Device init:{' '}
+                  <strong className="text-text-primary">{capabilities.gpuReport.device ? 'OK' : '—'}</strong>
+                  {' · WebLLM-ready: '}
+                  <strong className="text-text-primary">
+                    {capabilities.gpuReport.runtimeReady ? 'Yes' : 'No — CPU fallback'}
+                  </strong>
+                </li>
+                <li>
+                  GPU inference now:{' '}
+                  <strong className="text-text-primary">
+                    {capabilities.gpuReport.inferenceGpu ? 'Active (WebLLM loaded)' : 'Inactive (no GPU model loaded)'}
+                  </strong>
+                </li>
+              </ul>
             </div>
 
             <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4">

@@ -13,7 +13,7 @@ import {
   RiStopFill,
   RiUploadCloud2Line,
 } from '@remixicon/react';
-import { Camera, Check, Copy, FileText, Mic, Sparkles, Square } from 'lucide-react';
+import { Camera, Check, Copy, ExternalLink, FileText, Globe, Mic, Sparkles, Square } from 'lucide-react';
 import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
 import {
   Dropdown,
@@ -677,7 +677,7 @@ export default function KnowledgeBaseView({
           void handleFilesSelected(Array.from(e.dataTransfer.files));
         }}
         className={cx(
-          'rounded-2xl border bg-background-primary-default p-4 transition-colors sm:p-5',
+          'rounded-2xl border bg-background-primary-default p-4 shadow-card transition-colors sm:rounded-3xl sm:p-5',
           isDragging ? 'border-accent-500 ring-2 ring-accent-500/25' : 'border-border-button-default'
         )}
       >
@@ -710,7 +710,7 @@ export default function KnowledgeBaseView({
           onChange={(e) => void handleImportJson(e)}
           className="hidden"
         />
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-separator-border">
+        <div className="-mx-4 -mt-4 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border-b border-separator-border bg-background-secondary-default px-4 py-3 sm:-mx-5 sm:-mt-5 sm:rounded-t-3xl sm:px-5">
           <div>
             <h2 className="text-title-2-semibold text-text-primary">Docs, OCR &amp; Knowledge Base</h2>
             <p className="text-caption-1-regular text-text-secondary">
@@ -959,15 +959,27 @@ export default function KnowledgeBaseView({
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
               {results.map((r) => {
                 const pct = Math.round(r.score * 100);
+                const originDoc = docs.find((d) => d.id === r.docId);
                 return (
                   <div
                     key={r.id ?? `${r.docId}-${r.chunkIndex}`}
-                    className="rounded-2xl border border-separator-border bg-background-secondary-default p-3.5"
+                    className="flex flex-col rounded-2xl border border-separator-border bg-background-secondary-default p-3.5 shadow-xs"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-caption-1-semibold text-text-primary">
-                        {r.docTitle} · Section #{r.chunkIndex + 1}
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDocId(r.docId);
+                          setInspectorTab('chunks');
+                        }}
+                        title="Open this record in the inspector"
+                        className="min-w-0 text-left text-caption-1-semibold text-text-primary hover:text-accent-500 hover:underline"
+                      >
+                        <span className="block truncate">{r.docTitle}</span>
+                        <span className="block text-caption-2-medium text-text-tertiary">
+                          Section #{r.chunkIndex + 1} · click to open record
+                        </span>
+                      </button>
                       <Chip
                         variant="caption"
                         color={pct >= 65 ? 'lime' : pct >= 40 ? 'blue' : 'soft'}
@@ -977,10 +989,48 @@ export default function KnowledgeBaseView({
                     </div>
                     <p
                       dir="auto"
-                      className="mt-1.5 line-clamp-4 whitespace-pre-wrap text-body-2-regular text-text-secondary"
+                      className="mt-2 flex-1 whitespace-pre-wrap break-words text-body-2-regular leading-relaxed text-text-secondary"
                     >
                       {r.text}
                     </p>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-separator-border/70 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDocId(r.docId);
+                          setInspectorTab('chunks');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-2 py-1 text-caption-2-semibold text-text-secondary transition hover:border-accent-500/50 hover:text-text-primary"
+                      >
+                        <FileText className="size-3" />
+                        Open record
+                      </button>
+                      {originDoc?.sourceUrl && (
+                        <a
+                          href={originDoc.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-accent-500/35 bg-accent-500/10 px-2 py-1 text-caption-2-semibold text-accent-500 transition hover:bg-accent-500/20"
+                        >
+                          <Globe className="size-3" />
+                          Open online
+                          <ExternalLink className="size-3" aria-hidden />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard
+                            .writeText(r.text)
+                            .then(() => toast.success('Passage copied'))
+                            .catch(() => {});
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-caption-2-medium text-text-tertiary transition hover:bg-background-primary-hover hover:text-text-primary"
+                      >
+                        <Copy className="size-3" />
+                        Copy passage
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1070,6 +1120,20 @@ export default function KnowledgeBaseView({
                             <span className="text-caption-2-regular text-text-tertiary">
                               {(doc.sizeBytes / 1024).toFixed(1)} KB · {doc.chunkCount} chunks
                             </span>
+                            {doc.sourceUrl && (
+                              <a
+                                href={doc.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                title={doc.sourceUrl}
+                                className="inline-flex items-center gap-1 rounded-md bg-accent-500/10 px-1.5 py-0.5 text-caption-2-semibold text-accent-500 transition hover:bg-accent-500/20"
+                              >
+                                <Globe className="size-3" aria-hidden />
+                                Online record
+                                <ExternalLink className="size-3" aria-hidden />
+                              </a>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1133,6 +1197,19 @@ export default function KnowledgeBaseView({
                             >
                               <span>Download Extracted (.txt)</span>
                             </DropdownItem>
+                            {doc.sourceUrl && (
+                              <DropdownItem
+                                onSelect={() => {
+                                  window.open(doc.sourceUrl, '_blank', 'noopener,noreferrer');
+                                }}
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Globe className="size-3.5" aria-hidden />
+                                  Open online source
+                                  <ExternalLink className="size-3" aria-hidden />
+                                </span>
+                              </DropdownItem>
+                            )}
                             <DropdownDivider />
                             <DropdownItem
                               onSelect={() => {

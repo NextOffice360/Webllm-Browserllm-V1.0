@@ -45,6 +45,9 @@ export interface KnowledgeDoc {
   sizeBytes: number;
   chunkCount: number;
   createdAt: number;
+  /** Optional online origin (URL-imported records). Absent for local files —
+   *  the UI only renders an "Open online" link when this exists. */
+  sourceUrl?: string;
 }
 
 export interface KnowledgeChunk {
@@ -325,7 +328,8 @@ export async function addKnowledgeDocument(
   title: string,
   fileType: string,
   sizeBytes: number,
-  chunks: Array<{ index: number; text: string }>
+  chunks: Array<{ index: number; text: string }>,
+  sourceUrl?: string
 ): Promise<number> {
   return db.transaction('rw', db.knowledgeDocs, db.knowledgeChunks, async () => {
     const docId = await db.knowledgeDocs.add({
@@ -334,6 +338,7 @@ export async function addKnowledgeDocument(
       sizeBytes,
       chunkCount: chunks.length,
       createdAt: Date.now(),
+      ...(sourceUrl ? { sourceUrl } : {}),
     });
     if (chunks.length > 0 && typeof docId === 'number') {
       await db.knowledgeChunks.bulkAdd(

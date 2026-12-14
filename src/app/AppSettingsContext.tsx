@@ -134,6 +134,8 @@ export interface AppSettings {
   accentTheme: AccentThemeKey;
   showResourceMonitor: boolean;
   oneHandedRight: boolean;
+  /** When true, plain Enter inserts a newline and Ctrl/Cmd+Enter sends. */
+  ctrlEnterToSend: boolean;
   customSystemPrompt: string;
   localServer: LocalServerSettings;
 }
@@ -160,6 +162,7 @@ function getDefaultSettings(): AppSettings {
     accentTheme: 'blue',
     showResourceMonitor: true,
     oneHandedRight: true,
+    ctrlEnterToSend: false,
     customSystemPrompt: '',
     localServer: {
       enabled: false,

@@ -424,3 +424,33 @@ For Ollama/LM Studio on PC: Settings → Model Context Window = **8192 or 16384*
 - Dev server HTTP 200 at http://127.0.0.1:5173/.
 - LIMITATION: the in-app browser view is currently behind the account PIN pad; PIN was not guessed/bypassed, so final visual confirmation against user screenshots must be done after unlocking. Source-level handlers/classes above are exact.
 
+
+---
+
+## [2026-12-14 Evidence-Based Engineering Pass: 6-State GPU Detection, Perf, Live Endpoint, Real-Time SysMon, Enter/Ctrl+Enter, Docs Links]
+
+### Verbatim User Input (summary, secrets redacted)
+> Critical Engineering Instructions — evidence-based workflow; no guessing/hallucination/unverified claims. (§2) WebLLM perf audit. (§3) Windows 11 PC: 16GB RAM, NVIDIA GeForce 210 (0x0A65), Chrome 158, WebGPU/WebGL hardware-accelerated per chrome://gpu, yet app reports WebGPU unavailable → audit adapter/device/feature detection; distinguish GPU detected / WebGPU available / adapter+device OK / runtime compatible / GPU inference active / CPU fallback. (§4) UI hierarchy: subtle Win11-style tinted surfaces, contrast/spacing/borders/elevation, preserve features. (§5) Mandatory verification incl. console/network. (§6) Delivery standard + always use todos and verify them.
+>
+> Addendum: temporary OpenAI-compatible endpoint + API key provided for live cloud/Ollama testing [REDACTED — key never written to repo/log]. SysMon/stats must be live real-time with no latency. Enter-to-send not working — debug/fix + add small Ctrl+Enter toggle. Docs & OCR needs a direct online link per record + professional readable results layout.
+
+### Measured Hardware Evidence (live probe, this machine)
+- `navigator.gpu` PRESENT, secure context, deviceMemory=16, cores=12, crossOriginIsolated=true.
+- `requestAdapter()` (default / high-performance / low-power) → **null in all three** in this Chromium (ZCode/Electron Chrome 152).
+- WebGL unmasked renderer → `ANGLE (NVIDIA GeForce 210 (0x00000A65) Direct3D11...)`.
+- Conclusion: GPU detected + WebGL rendering works; WebGPU adapter absent in THIS browser. In user's Chrome 158 an adapter may exist — detector now reports each state independently instead of collapsing to one bool.
+
+### Root Causes & Fixes (file:line)
+1. **GPU detection conflation (`src/services/ai/models.ts`):** old `detectDeviceCapabilities` called bare `requestAdapter()`, no device creation, no timeout, swallowed errors → single `webgpuAvailable` bool + "WebGPU unavailable" text. FIX: new `GpuCapabilityReport` (detected via WebGL renderer / webgpuApi / adapter incl. high-performance retry + 4s timeouts / device via `requestDevice()` + destroy / runtimeReady = adapter+device+limits≥128MB / inferenceGpu set only after real WebLLM load via `gpuInferenceActive` in `ChatStudio.tsx` engine-status callback). `webgpuAvailable` alias now = runtimeReady. UI: `DeviceDiagnosticsPanel` shows all states; `ResourceMonitorBar` shows "GPU Render · CPU Inference" vs "GPU Inference" honestly; `AppShell` badge type extended.
+2. **Streaming re-render bottleneck (`ChatStudio.tsx`):** WebLLM + Wllama loops called `setMessages` per token (local-server already rAF-batched). FIX: both loops now rAF-batch via `streamRafRef` + cancel on finish. No perf numbers claimed beyond this structural fix.
+3. **SysMon polling lag (`AppShell.tsx`):** 4s `setInterval` heap poll → rAF sampler (≤250ms throttle, paused when hidden, refresh on visibilitychange). Live-verified: RAM readouts moved 301→325 MB across seconds.
+4. **Enter-to-send perceived dead (`ChatStudio.tsx` onKeyDown + `AppSettingsContext.tsx` + `SettingsHubView.tsx`):** handler existed but `handleSend` silently restored the prompt when unconfigured. FIX: visible error hint in that case; persisted `ctrlEnterToSend` setting (default OFF = Enter sends); IME guard kept. LIVE-VERIFIED: Enter on `= 1500 * 0.12` → reply "180", composer cleared.
+5. **Docs links/layout (`database.ts`, `KnowledgeBaseView.tsx`):** `KnowledgeDoc` gains optional `sourceUrl` (additive, backward-compatible; export/import unchanged). Result cards: full passage text (no clamp), "Open record" (selects doc + chunks tab), "Open online" only when a URL exists, "Copy passage". Source rows: "Online record" chip + menu item when URL present. Local files honestly show no fake link. Docs header tinted + card shadow added (§4 hierarchy, BoardUI tokens only).
+6. **Live endpoint test (measured, key in-process only):** `GET /v1/models` 200 in 1937ms, 72 models (first `VP-46-62-COMBO`, vision+reasoning, 24k ctx). `POST /v1/chat/completions` stream 200, TTFB 3773ms, first token 3774ms, `LIVE_OK` at 3875ms. Endpoint/client path verified working; TTFB is tunnel/upstream latency (reported as measured).
+
+### Verification (actual observed output)
+- Baseline before changes: `pnpm test` 10/10, `tsc -b` exit 0. No ESLint config exists in repo (strict tsc is the gate; none invented).
+- After: `pnpm exec tsc -b` exit 0; `pnpm test` 10/10 pass; `pnpm run build` exit 0 (~5s), dist + both deploy packages regenerated; dev HTTP 200.
+- Browser E2E: GPU line "GPU Render · CPU Inference"; Enter-send reply 180 + composer cleared; SysMon RAM live-updating; Docs header/Source Library render (0 online links correctly shown — no URL-bearing records exist yet in this profile).
+- Limitations: WebGPU adapter absent in ZCode Chromium (Chrome 152/Electron) so GPU inference could not be exercised here — runtimeReady path will engage in Chrome 158 if its adapter+device init succeed; local-model tok/s on this PC remains CPU-bound (GeForce 210 has no compute support for WebLLM shaders); endpoint TTFB ~3.8s is upstream latency.
+

@@ -155,6 +155,8 @@ interface TinyChatProps {
     ready: boolean;
     backend: ActiveEngineBackend | null;
     label: string;
+    /** True only while a WebLLM model is loaded and inferring on GPU. */
+    gpuInferenceActive?: boolean;
   }) => void;
 }
 
@@ -492,6 +494,8 @@ export default function ChatStudio({
       ready: isReady,
       backend: activeBackend,
       label,
+      // State 6 of the GPU report: true ONLY when WebLLM actually loaded.
+      gpuInferenceActive: isReady && activeBackend === 'webgpu-webllm',
     });
   }, [
     activeBackend,
@@ -1636,15 +1640,30 @@ export default function ChatStudio({
         });
 
         let fullReply = '';
-        for await (const chunk of chunks) {
-          fullReply += chunk.choices[0]?.delta?.content || '';
+        // rAF-batch commits (same pattern as local-server path): a setState
+        // per token re-renders the whole thread dozens of times/sec.
+        let pendingText = '';
+        const flushPending = () => {
+          streamRafRef.current = null;
+          const txt = pendingText;
           setMessages((prev) => {
             const copy = [...prev];
             if (copy.length > 0 && copy[copy.length - 1].role === 'assistant') {
-              copy[copy.length - 1] = { ...copy[copy.length - 1], content: fullReply };
+              copy[copy.length - 1] = { ...copy[copy.length - 1], content: txt };
             }
             return copy;
           });
+        };
+        for await (const chunk of chunks) {
+          fullReply += chunk.choices[0]?.delta?.content || '';
+          pendingText = fullReply;
+          if (streamRafRef.current === null) {
+            streamRafRef.current = window.requestAnimationFrame(flushPending);
+          }
+        }
+        if (streamRafRef.current !== null) {
+          window.cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
         }
         const finalMsgs: ChatMessage[] = [
           ...previousHistory,
@@ -1675,6 +1694,7 @@ export default function ChatStudio({
       const startedAt = performance.now();
       let tokenHits = 0;
       let fullReply = '';
+      let pendingText = '';
 
       const runWllamaAttempt = async () => {
         if (!wllamaRef.current || !wllamaRef.current.isModelLoaded()) {
@@ -1696,14 +1716,26 @@ export default function ChatStudio({
           if (piece) {
             fullReply += piece;
             tokenHits += 1;
-            setMessages((prev) => {
-              const copy = [...prev];
-              if (copy.length > 0 && copy[copy.length - 1].role === 'assistant') {
-                copy[copy.length - 1] = { ...copy[copy.length - 1], content: fullReply };
-              }
-              return copy;
-            });
+            // rAF-batch (see WebLLM path): never setState per token.
+            pendingText = fullReply;
+            if (streamRafRef.current === null) {
+              streamRafRef.current = window.requestAnimationFrame(() => {
+                streamRafRef.current = null;
+                const txt = pendingText;
+                setMessages((prev) => {
+                  const copy = [...prev];
+                  if (copy.length > 0 && copy[copy.length - 1].role === 'assistant') {
+                    copy[copy.length - 1] = { ...copy[copy.length - 1], content: txt };
+                  }
+                  return copy;
+                });
+              });
+            }
           }
+        }
+        if (streamRafRef.current !== null) {
+          window.cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
         }
       };
 
@@ -2761,11 +2793,27 @@ export default function ChatStudio({
                     setShowSourcePicker(false);
                     return;
                   }
-                  // Enter sends, Shift+Enter inserts newline. Guard IME
-                  // composition (Urdu/English mobile keyboards fire Enter
-                  // mid-composition) so composing text is never submitted.
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  // Send keys (persisted setting):
+                  // - default: Enter sends, Shift+Enter = newline
+                  // - ctrlEnterToSend ON: Ctrl/Cmd+Enter sends, plain Enter = newline
+                  // Guard IME composition so Urdu/English mobile keyboards
+                  // firing Enter mid-composition never submit early.
+                  if (
+                    e.key === 'Enter' &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    (settings.ctrlEnterToSend ? e.ctrlKey || e.metaKey : true)
+                  ) {
                     e.preventDefault();
+                    if (modelMode === 'local-gguf' && ggufFiles.length === 0 && !wllamaRef.current) {
+                      // handleSend would silently restore the prompt; surface
+                      // why instead of making Enter look dead.
+                      setErrorMsg('Choose a .gguf file first, or pick a built-in / Live API model below.');
+                      return;
+                    }
+                    if (!isReady && modelMode !== 'local-server') {
+                      setStatus(`Loading ${compactModelName}… your message is kept in the box.`);
+                    }
                     void handleSend();
                   }
                 }}

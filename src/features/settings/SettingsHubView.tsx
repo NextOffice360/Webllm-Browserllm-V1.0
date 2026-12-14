@@ -620,6 +620,21 @@ export default function SettingsHubView({
                           </span>
                         </span>
                       </Switch>
+
+                      <Switch
+                        size="sm"
+                        isSelected={settings.ctrlEnterToSend}
+                        onChange={(val) => updateSettings({ ctrlEnterToSend: val })}
+                      >
+                        <span className="flex flex-col">
+                          <span className="text-body-2-medium text-text-primary">
+                            Ctrl+Enter to Send Message
+                          </span>
+                          <span className="text-caption-2-regular text-text-secondary">
+                            OFF: Enter sends, Shift+Enter new line (default). ON: Ctrl/Cmd+Enter sends, Enter inserts a new line.
+                          </span>
+                        </span>
+                      </Switch>
                     </div>
 
                     <label className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">

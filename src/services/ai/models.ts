@@ -349,10 +349,40 @@ export const EMBEDDING_MODEL = {
   approxSizeLabel: '~23 MB (INT8)',
 };
 
+/**
+ * Six-state GPU report. Each state is measured independently — a detected
+ * GPU does NOT imply WebGPU, an adapter does NOT imply a device, and a
+ * device does NOT imply a model is actually inferring on GPU.
+ * - detected:     a GPU is visible (WebGL renderer string)
+ * - webgpuApi:    `navigator.gpu` exists in a secure context
+ * - adapter:      `requestAdapter()` returned an adapter (and which one)
+ * - device:       `requestDevice()` succeeded on that adapter
+ * - runtimeReady: adapter+device+limits satisfy WebLLM's needs
+ * - inferenceGpu: set ONLY after a WebLLM load actually succeeds (runtime)
+ */
+export interface GpuCapabilityReport {
+  detected: boolean;
+  renderer: string | null;
+  vendor: string | null;
+  architecture: string | null;
+  isFallbackAdapter: boolean | null;
+  webgpuApi: boolean;
+  adapter: boolean;
+  adapterName: string | null;
+  device: boolean;
+  runtimeReady: boolean;
+  inferenceGpu: boolean;
+  shaderF16: boolean;
+  maxBufferMB: number | null;
+  /** Human-readable per-state diagnostics (never collapsed into one bool). */
+  detail: string;
+}
+
 export interface DeviceCapabilities {
   webgpuAvailable: boolean;
   shaderF16: boolean;
   gpuDescription: string;
+  gpuReport: GpuCapabilityReport;
   maxBufferMB: number | null;
   deviceMemoryGB: number | null;
   cpuCores: number;
@@ -388,6 +418,41 @@ export function readJSHeapStats(): { usedMB: number | null; limitMB: number | nu
   };
 }
 
+interface WebGlDebugInfo {
+  UNMASKED_RENDERER_WEBGL: number;
+}
+
+/** Best-effort GPU identity via WebGL (works even when WebGPU has no adapter). */
+function readWebGlRenderer(): string | null {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = (canvas.getContext('webgl2') || canvas.getContext('webgl')) as WebGLRenderingContext | null;
+    if (!gl) return null;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info') as WebGlDebugInfo | null;
+    const renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : null;
+    return renderer && renderer !== 'null' ? renderer : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Races a promise against a timeout so a hung adapter probe can't stall boot. */
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function detectDeviceCapabilities(): Promise<DeviceCapabilities> {
   const nav = navigator as NavigatorWithExtras;
   const cpuCores = nav.hardwareConcurrency || 2;
@@ -395,37 +460,112 @@ export async function detectDeviceCapabilities(): Promise<DeviceCapabilities> {
   const cacheApiAvailable = typeof caches !== 'undefined';
   const heap = readJSHeapStats();
 
-  let webgpuAvailable = false;
-  let shaderF16 = false;
-  let gpuDescription = 'WebGPU unavailable (will use WASM CPU fallback)';
-  let maxBufferMB: number | null = null;
+  // ── State 1: GPU detected (WebGL identity — independent of WebGPU) ──
+  const renderer = readWebGlRenderer();
+  const gpuDetected = renderer !== null;
 
-  if (nav.gpu) {
+  // ── State 2: WebGPU API present ──
+  const webgpuApi = typeof nav.gpu !== 'undefined' && Boolean(window.isSecureContext);
+
+  let adapterObj: GPUAdapter | null = null;
+  let adapterName: string | null = null;
+  let vendor: string | null = null;
+  let architecture: string | null = null;
+  let isFallbackAdapter: boolean | null = null;
+  let shaderF16 = false;
+  let maxBufferMB: number | null = null;
+  let deviceOk = false;
+  let adapterError: string | null = null;
+
+  if (webgpuApi && nav.gpu) {
+    // ── State 3: adapter (default, then high-performance hint) ──
     try {
-      const adapter = await nav.gpu.requestAdapter();
-      if (adapter) {
-        webgpuAvailable = true;
-        shaderF16 = adapter.features.has('shader-f16');
-        const info = adapter.info;
-        const parts = [info?.description, info?.vendor, info?.architecture].filter(Boolean);
-        gpuDescription = parts.length > 0 ? parts.join(' · ') : 'WebGPU Adapter Ready';
-        const maxBuf = adapter.limits?.maxStorageBufferBindingSize;
-        if (typeof maxBuf === 'number') {
-          maxBufferMB = Math.round(maxBuf / (1024 * 1024));
-        }
+      adapterObj = await withTimeout(nav.gpu.requestAdapter(), 4000);
+      if (!adapterObj) {
+        adapterObj = await withTimeout(
+          nav.gpu.requestAdapter({ powerPreference: 'high-performance' }),
+          4000
+        );
       }
-    } catch {
-      webgpuAvailable = false;
+    } catch (err) {
+      adapterError = err instanceof Error ? err.message : String(err);
+    }
+
+    if (adapterObj) {
+      shaderF16 = adapterObj.features.has('shader-f16');
+      const info = adapterObj.info;
+      vendor = info?.vendor ?? null;
+      architecture = info?.architecture ?? null;
+      isFallbackAdapter = info?.isFallbackAdapter ?? null;
+      const parts = [info?.description, info?.vendor, info?.architecture].filter(Boolean);
+      adapterName = parts.length > 0 ? parts.join(' · ') : 'WebGPU adapter';
+      const maxBuf = adapterObj.limits?.maxStorageBufferBindingSize;
+      if (typeof maxBuf === 'number') {
+        maxBufferMB = Math.round(maxBuf / (1024 * 1024));
+      }
+
+      // ── State 4: device creation (proves the adapter really works) ──
+      try {
+        const device = await withTimeout(adapterObj.requestDevice(), 5000);
+        deviceOk = Boolean(device);
+        if (device) {
+          const devMax = (device.limits as GPUDevice['limits'] | undefined)?.maxStorageBufferBindingSize;
+          if (typeof devMax === 'number') {
+            maxBufferMB = Math.round(devMax / (1024 * 1024));
+          }
+          device.destroy?.();
+        }
+      } catch {
+        deviceOk = false;
+      }
     }
   }
 
-  const recommendedEngine = webgpuAvailable ? 'webgpu-webllm' : 'wasm-transformers';
+  const adapterOk = adapterObj !== null;
+  // ── State 5: WebLLM runtime readiness (adapter + device + sane limits) ──
+  const runtimeReady = adapterOk && deviceOk && (maxBufferMB === null || maxBufferMB >= 128);
+  // `webgpuAvailable` backwards-compat alias now means runtimeReady, NOT
+  // merely "an adapter existed". UI must use gpuReport for the full picture.
+  const webgpuAvailable = runtimeReady;
+
+  const gpuDescription = runtimeReady
+    ? (adapterName ?? 'WebGPU ready')
+    : adapterOk
+      ? `${adapterName ?? 'WebGPU adapter'} found, but device init ${
+          deviceOk ? 'reported tight limits' : 'failed'
+        } — WebLLM will use CPU fallback`
+      : webgpuApi
+        ? 'WebGPU API present, but no adapter returned by this browser (GPU may still render via WebGL) — CPU fallback'
+        : gpuDetected
+          ? `${renderer} detected via WebGL; WebGPU API unavailable in this browser — CPU fallback`
+          : 'No GPU detected by this browser — CPU fallback';
+
+  const gpuReport: GpuCapabilityReport = {
+    detected: gpuDetected,
+    renderer,
+    vendor,
+    architecture,
+    isFallbackAdapter,
+    webgpuApi,
+    adapter: adapterOk,
+    adapterName,
+    device: deviceOk,
+    runtimeReady,
+    inferenceGpu: false, // flipped only by ChatStudio after a real WebLLM load
+    shaderF16,
+    maxBufferMB,
+    detail: adapterError
+      ? `Adapter probe error: ${adapterError}`
+      : gpuDescription,
+  };
+
+  const recommendedEngine = runtimeReady ? 'webgpu-webllm' : 'wasm-transformers';
   const isVeryLowRam = deviceMemoryGB !== null && deviceMemoryGB <= 4;
   // Hardware-aware recommendation over the verified built-in catalog:
-  // low RAM/no WebGPU → Fast; ample RAM + WebGPU → High-Quality (0.5B);
-  // otherwise the Balanced 360M sweet spot. Users can always override.
+  // low RAM or no WebLLM-ready device → Fast; ample RAM + ready device →
+  // High-Quality (0.5B); otherwise the Balanced 360M sweet spot.
   const recommendedModel: ChatModelKey =
-    isVeryLowRam || !webgpuAvailable
+    isVeryLowRam || !runtimeReady
       ? 'smollm2-135m'
       : deviceMemoryGB !== null && deviceMemoryGB >= 8 && maxBufferMB !== null && maxBufferMB >= 256
         ? 'qwen2.5-0.5b'
@@ -437,6 +577,7 @@ export async function detectDeviceCapabilities(): Promise<DeviceCapabilities> {
     webgpuAvailable,
     shaderF16,
     gpuDescription,
+    gpuReport,
     maxBufferMB,
     deviceMemoryGB,
     cpuCores,

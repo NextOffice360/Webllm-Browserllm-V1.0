@@ -165,7 +165,8 @@ function WorkspaceContent() {
     ready: boolean;
     backend: ActiveEngineBackend | null;
     label: string;
-  }>({ ready: false, backend: null, label: 'Idle' });
+    gpuInferenceActive?: boolean;
+  }>({ ready: false, backend: null, label: 'Idle', gpuInferenceActive: false });
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [runtimeDrawerOpen, setRuntimeDrawerOpen] = useState(false);
@@ -271,10 +272,27 @@ function WorkspaceContent() {
     void refreshDiagnostics();
     void refreshThreads();
     void refreshKnowledgeCount();
-    const timer = window.setInterval(() => {
+    // Real-time heap sampling: rAF-throttled (~1 update/frame max, skipped
+    // while tab hidden) instead of the old 4s poll — SysMon now tracks the
+    // live JS heap with no polling lag. Battery cost is negligible: one
+    // performance.memory read per frame-batch, paused when hidden.
+    let rafId = 0;
+    let lastSample = 0;
+    const tick = (now: number) => {
+      rafId = window.requestAnimationFrame(tick);
+      if (document.hidden || now - lastSample < 250) return;
+      lastSample = now;
       setHeapStats(readJSHeapStats());
-    }, 4000);
-    return () => window.clearInterval(timer);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    const onVisibility = () => {
+      if (!document.hidden) setHeapStats(readJSHeapStats());
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [refreshDiagnostics, refreshKnowledgeCount, refreshThreads]);
 
   // Subscribe to optional Host ERP postMessage events when embedded

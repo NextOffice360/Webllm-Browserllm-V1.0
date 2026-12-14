@@ -21,6 +21,7 @@ export interface ResourceMonitorBarProps {
     ready: boolean;
     backend: ActiveEngineBackend | null;
     label: string;
+    gpuInferenceActive?: boolean;
   };
   pwa: PwaStatus;
   onOpenTelemetryDrawer: () => void;
@@ -109,7 +110,17 @@ export function ResourceMonitorBar({
             <span>
               GPU:{' '}
               <strong className="text-text-primary">
-                {capabilities?.webgpuAvailable ? (capabilities.shaderF16 ? 'WebGPU FP16' : 'WebGPU') : 'CPU/Cloud'}
+                {engineBadge.gpuInferenceActive
+                  ? capabilities?.shaderF16
+                    ? 'GPU Inference FP16'
+                    : 'GPU Inference'
+                  : capabilities?.gpuReport.runtimeReady
+                    ? capabilities.shaderF16
+                      ? 'WebGPU Ready FP16'
+                      : 'WebGPU Ready'
+                    : capabilities?.gpuReport.detected
+                      ? 'GPU Render · CPU Inference'
+                      : 'CPU/Cloud'}
               </strong>
             </span>
           </span>
