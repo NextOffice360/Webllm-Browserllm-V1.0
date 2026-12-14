@@ -103,6 +103,7 @@ import {
   stopSpeaking,
   transliterateDevanagariToUrdu,
   VOICE_LANGUAGES,
+  type VoiceLanguageCode,
 } from '@/services/media/voice';
 import { computeContextBudget } from '@/core/runtime/contextBudget';
 import { routeDeterministicIntent } from '@/core/runtime/intentRouter';
@@ -1307,12 +1308,10 @@ export default function ChatStudio({
         }
         return { chunk: c, hits };
       })
+      .filter((item) => item.hits > 0)
       .sort((a, b) => b.hits - a.hits);
 
-    const picked = (scored[0]?.hits > 0 ? scored.filter((s) => s.hits > 0) : scored).slice(
-      0,
-      pinnedIds.size > 0 ? 5 : 3
-    );
+    const picked = scored.slice(0, pinnedIds.size > 0 ? 5 : 3);
     if (picked.length === 0) return { contextText: null, citations: [] };
 
     const citations: ChatCitation[] = [];
@@ -1924,7 +1923,7 @@ export default function ChatStudio({
   };
 
   return (
-    <div className="mx-auto flex h-full min-h-0 flex-1 w-full max-w-4xl flex-col gap-2">
+    <div className="flex h-full min-h-0 flex-1 w-full flex-col gap-2">
       {/* Compact Studio Header */}
       <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-3 py-1.5 shadow-card sm:px-3.5 sm:py-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -2193,8 +2192,8 @@ export default function ChatStudio({
         </div>
       )}
 
-      {/* Primary Chat Thread Surface */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:rounded-3xl sm:p-5">
+      {/* Primary Chat Thread Surface (Flat single-layer workspace aligned edge-to-edge with sidebar) */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-background-primary-default px-0 py-4 sm:px-0">
         {messages.length === 0 ? (
           <div className="relative m-auto flex max-w-2xl flex-col items-center gap-3.5 py-4 text-center">
             <div
@@ -2315,7 +2314,7 @@ export default function ChatStudio({
             </div>
           </div>
         ) : (
-          <div className="flex flex-col gap-3.5">
+          <div className="flex flex-col gap-5">
             {messages.map((msg, idx) => {
               const isLastAssistant =
                 msg.role === 'assistant' && idx === messages.length - 1;
@@ -2351,14 +2350,14 @@ export default function ChatStudio({
 
                 <div
                   className={cx(
-                    'group relative max-w-[85%] rounded-2xl px-3.5 py-2.5 text-body-regular sm:max-w-[80%] sm:px-4 sm:py-3',
+                    'group relative text-body-regular text-text-primary',
                     msg.role === 'user'
-                      ? 'border border-accent-500/35 bg-accent-500/12 text-text-primary'
-                      : 'border border-separator-border bg-background-secondary-default text-text-primary'
+                      ? 'max-w-[85%] rounded-2xl bg-accent-500/10 px-4 py-2.5 sm:max-w-[75%]'
+                      : 'min-w-0 flex-1 pt-0.5 px-1'
                   )}
                 >
                   {showLiveTrace && (
-                    <div className="mb-2.5 space-y-2 border-b border-separator-border pb-2.5">
+                    <div className="mb-2.5 space-y-2">
                       <AgentThinking
                         variant={thinkingVariant}
                         tone="accent"
@@ -2369,6 +2368,7 @@ export default function ChatStudio({
                               ? `Streaming from ${settings.localServer.modelName || 'Live API'}`
                               : 'Generating response locally'
                         }
+                        showTimer={true}
                       />
                       {executionSteps.length > 0 && (
                         <ExecutionTimeline title="Execution Trace" steps={executionSteps} />
@@ -2394,90 +2394,109 @@ export default function ChatStudio({
                       {msg.content}
                     </div>
                   )}
-                  {msg.role === 'assistant' && msg.content && (
-                    <div className="mt-1.5 flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await navigator.clipboard.writeText(msg.content).catch(() => {});
-                          setCopiedIdx(idx);
-                          window.setTimeout(() => setCopiedIdx(null), 1400);
-                        }}
-                        title="Copy reply"
-                        className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary opacity-80 transition hover:text-text-primary group-hover:opacity-100"
-                      >
-                        {copiedIdx === idx ? (
-                          <>
-                            <RiCheckLine className="size-3.5 text-emerald-500" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <RiFileCopyLine className="size-3.5" />
-                            Copy
-                          </>
-                        )}
-                      </button>
+                      {msg.role === 'assistant' && msg.content && (
+                        <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(msg.content).catch(() => {});
+                              setCopiedIdx(idx);
+                              window.setTimeout(() => setCopiedIdx(null), 1400);
+                            }}
+                            title="Copy reply"
+                            className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary opacity-80 transition hover:text-text-primary group-hover:opacity-100"
+                          >
+                            {copiedIdx === idx ? (
+                              <>
+                                <RiCheckLine className="size-3.5 text-emerald-500" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <RiFileCopyLine className="size-3.5" />
+                                Copy
+                              </>
+                            )}
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (speakingIdx === idx) {
-                            stopSpeaking();
-                            setSpeakingIdx(null);
-                          } else {
-                            speakText(msg.content, settings.voiceLang, {
-                              rate: settings.ttsRate,
-                              voiceUri: settings.ttsVoiceUri || undefined,
-                              onStart: () => setSpeakingIdx(idx),
-                              onEnd: () => setSpeakingIdx((curr) => (curr === idx ? null : curr)),
-                              onNotice: (m) => toast.info(m),
-                            });
-                          }
-                        }}
-                        title={
-                          speakingIdx === idx
-                            ? 'Stop reading'
-                            : `Read reply aloud (${settings.voiceLang})`
-                        }
-                        className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary opacity-90 transition hover:text-text-primary group-hover:opacity-100"
-                      >
-                        {speakingIdx === idx ? (
-                          <>
-                            <VolumeX className="size-3.5 text-amber-500" />
-                            Stop
-                          </>
-                        ) : (
-                          <>
-                            <Volume2 className="size-3.5" />
-                            Listen
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (speakingIdx === idx) {
-                            stopSpeaking();
-                            setSpeakingIdx(null);
-                          } else {
-                            speakText(msg.content, 'ur-PK', {
-                              rate: settings.ttsRate,
-                              voiceUri: settings.ttsVoiceUri || undefined,
-                              onStart: () => setSpeakingIdx(idx),
-                              onEnd: () => setSpeakingIdx((curr) => (curr === idx ? null : curr)),
-                              onNotice: (m) => toast.info(m),
-                            });
-                          }
-                        }}
-                        title="Read full reply in Urdu (ur-PK)"
-                        className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary opacity-90 transition hover:text-accent-500 group-hover:opacity-100"
-                      >
-                        <span>{speakingIdx === idx ? 'بند کریں' : 'اردو سنیں'}</span>
-                      </button>
-                    </div>
-                  )}
+                          <Dropdown>
+                            <DropdownTrigger
+                              aria-label="Listen to reply in different languages"
+                              className={cx(
+                                'inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-caption-2-medium transition',
+                                speakingIdx === idx
+                                  ? 'bg-amber-500/15 text-amber-500 border border-amber-500/40'
+                                  : 'bg-background-secondary-default text-text-tertiary border border-border-button-default hover:text-text-primary group-hover:opacity-100'
+                              )}
+                            >
+                              {speakingIdx === idx ? (
+                                <>
+                                  <VolumeX className="size-3.5" />
+                                  <span>Stop</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="size-3.5" />
+                                  <span>Listen</span>
+                                  <ChevronDown className="size-3.5 opacity-75" />
+                                </>
+                              )}
+                            </DropdownTrigger>
+                            <DropdownPopover aria-label="TTS Language Options" placement="bottom end">
+                              <DropdownGroup label="Language">
+                                {VOICE_LANGUAGES.map((lang) => (
+                                  <DropdownItem
+                                    key={lang.code}
+                                    onSelect={() => {
+                                      if (speakingIdx === idx) {
+                                        stopSpeaking();
+                                        setSpeakingIdx(null);
+                                      } else {
+                                        speakText(msg.content, lang.code as VoiceLanguageCode, {
+                                          rate: settings.ttsRate,
+                                          voiceUri: settings.ttsVoiceUri || undefined,
+                                          onStart: () => setSpeakingIdx(idx),
+                                          onEnd: () => setSpeakingIdx((curr) => (curr === idx ? null : curr)),
+                                          onNotice: (m) => toast.info(m),
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    <span className="flex items-center justify-between gap-2 w-full">
+                                      <span className="flex items-center gap-2">
+                                        {speakingIdx === idx && <VolumeX className="size-3.5 text-amber-500" />}
+                                        {!speakingIdx && <Volume2 className="size-3.5" />}
+                                        <span className="font-medium">{lang.label}</span>
+                                      </span>
+                                      {speakingIdx === idx && (
+                                        <span className="text-caption-2 text-amber-500">Playing…</span>
+                                      )}
+                                    </span>
+                                  </DropdownItem>
+                                ))}
+                              </DropdownGroup>
+                              {speakingIdx === idx && (
+                                <DropdownDivider />
+                              )}
+                              {speakingIdx === idx && (
+                                <DropdownGroup label="Actions">
+                                  <DropdownItem
+                                    onSelect={() => {
+                                      stopSpeaking();
+                                      setSpeakingIdx(null);
+                                    }}
+                                  >
+                                    <span className="flex items-center gap-2 text-status-rose-text">
+                                      <VolumeX className="size-3.5" />
+                                      Stop Playback
+                                    </span>
+                                  </DropdownItem>
+                                </DropdownGroup>
+                              )}
+                            </DropdownPopover>
+                          </Dropdown>
+                        </div>
+                      )}
                 </div>
               </motion.div>
               );
@@ -2727,52 +2746,16 @@ export default function ChatStudio({
                 )}
               />
 
-              <div
-                className={cx(
-                  'mt-1 flex items-center justify-between gap-1.5 border-t border-separator-border/60 pt-1.5',
-                  settings.oneHandedRight ? 'flex-row' : 'flex-row'
-                )}
-              >
-                {/* Left Cluster: Mobile unified attach menu + Desktop direct buttons + Model Switcher */}
+              <div className="mt-1 flex items-center justify-between gap-1.5 border-t border-separator-border/60 pt-1.5">
+                {/* Left Cluster: Attachment actions + Model Switcher */}
                 <div className="flex min-w-0 items-center gap-1">
-                  <div className="sm:hidden">
-                    <Dropdown>
-                      <DropdownTrigger
-                        aria-label="Attach files, camera OCR, or knowledge sources"
-                        className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary hover:bg-background-secondary-hover"
-                      >
-                        <RiAttachment2 className="size-4" />
-                      </DropdownTrigger>
-                      <DropdownPopover aria-label="Attachments & Sources" placement="top start">
-                        <DropdownItem onSelect={() => attachFileInputRef.current?.click()}>
-                          <span>Attach PDF, Word, Excel, Image</span>
-                        </DropdownItem>
-                        <DropdownItem onSelect={() => cameraAttachRef.current?.click()}>
-                          <span>Camera Scan (Urdu / English OCR)</span>
-                        </DropdownItem>
-                        <DropdownItem
-                          onSelect={() => {
-                            setShowSourcePicker(true);
-                            setShowComposerDropdown(false);
-                            setMentionFilter(null);
-                          }}
-                        >
-                          <span>Pin Knowledge Sources (@ {selectedSources.length})</span>
-                        </DropdownItem>
-                        <DropdownItem onSelect={() => setUseKnowledgeBase((v) => !v)}>
-                          <span>Auto Knowledge Grounding: {useKnowledgeBase ? 'ON' : 'OFF'}</span>
-                        </DropdownItem>
-                      </DropdownPopover>
-                    </Dropdown>
-                  </div>
-
                   <button
                     type="button"
                     disabled={isLoadingModel || isGenerating}
                     onClick={() => attachFileInputRef.current?.click()}
                     title="Attach PDF, Word, Excel, Image OCR, CSV, Markdown, or code"
                     aria-label="Attach document or image for OCR"
-                    className="hidden size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40 sm:inline-flex"
+                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
                   >
                     <RiAttachment2 className="size-4" />
                   </button>
@@ -2783,7 +2766,7 @@ export default function ChatStudio({
                     onClick={() => cameraAttachRef.current?.click()}
                     title="Camera scan / Image OCR (English & Urdu)"
                     aria-label="Scan with camera for OCR"
-                    className="hidden size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40 sm:inline-flex"
+                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
                   >
                     <Camera className="size-4" />
                   </button>
@@ -2797,7 +2780,7 @@ export default function ChatStudio({
                     }}
                     title="Mention / Pin Knowledge Base document (@)"
                     className={cx(
-                      'hidden h-8 items-center gap-1 rounded-xl border px-2 text-caption-2-semibold transition sm:inline-flex',
+                      'inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-caption-2-semibold transition',
                       selectedSources.length > 0 || showSourcePicker
                         ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
                         : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
@@ -2890,12 +2873,6 @@ export default function ChatStudio({
             </form>
           </ComposerLoader>
         </div>
-
-        {(runtimeStats || status) && (
-          <div className="flex items-center justify-between gap-2 px-2 text-caption-2-regular text-text-secondary">
-            <span className="truncate">{runtimeStats || status}</span>
-          </div>
-        )}
       </div>
 
       {/* Dedicated Model Selection Bottom Sheet / Drawer (never shrunk or clipped, clear descriptions & Close X) */}

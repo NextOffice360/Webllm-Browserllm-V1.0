@@ -528,7 +528,7 @@ export default function KnowledgeBaseView({
   ).length;
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-3.5 sm:gap-4">
+    <div className="flex w-full flex-col gap-3.5 sm:gap-4">
       {/* Collapsible Upload & Metrics (collapsed by default once docs exist so Reader stays top) */}
       <Accordion variant="separated" defaultExpandedKeys={[]}>
         <AccordionItem
@@ -537,7 +537,7 @@ export default function KnowledgeBaseView({
           description={`Active OCR Engine: ${settings.ocrLang.toUpperCase()} · Supports PDF, Word, Excel, TIFF/PNG/JPG`}
         >
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 pt-1">
-        <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:p-4">
+        <div className="rounded-xl bg-background-secondary-default p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption-1-medium text-text-tertiary">Sources</span>
             <Chip variant="caption" color="blue">NotebookLM</Chip>
@@ -545,12 +545,12 @@ export default function KnowledgeBaseView({
           <div className="mt-1 text-title-2-semibold text-text-primary tabular-nums">{docs.length}</div>
           <span className="text-caption-1-regular text-text-secondary">Local private documents</span>
         </div>
-        <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:p-4">
+        <div className="rounded-xl bg-background-secondary-default p-3.5">
           <span className="text-caption-1-medium text-text-tertiary">Passages / Chunks</span>
           <div className="mt-1 text-title-2-semibold text-text-primary tabular-nums">{chunks.length}</div>
           <span className="text-caption-1-regular text-text-secondary">Queryable via @ in Chat</span>
         </div>
-        <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:p-4">
+        <div className="rounded-xl bg-background-secondary-default p-3.5">
           <Meter
             label="Vector Index"
             value={indexPct}
@@ -560,7 +560,7 @@ export default function KnowledgeBaseView({
             description="23 MB INT8 local vectors"
           />
         </div>
-        <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:p-4">
+        <div className="rounded-xl bg-background-secondary-default p-3.5">
           <span className="text-caption-1-medium text-text-tertiary">OCR Engine</span>
           <div className="mt-1 flex items-center gap-1.5">
             <Chip variant="bold" color="orange">{settings.ocrLang.toUpperCase()}</Chip>
@@ -677,7 +677,7 @@ export default function KnowledgeBaseView({
           void handleFilesSelected(Array.from(e.dataTransfer.files));
         }}
         className={cx(
-          'rounded-2xl border bg-background-primary-default p-4 shadow-card transition-colors sm:rounded-3xl sm:p-5',
+          'rounded-2xl border bg-background-primary-default p-4 transition-colors sm:p-5',
           isDragging ? 'border-accent-500 ring-2 ring-accent-500/25' : 'border-border-button-default'
         )}
       >

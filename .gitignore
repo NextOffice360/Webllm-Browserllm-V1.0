@@ -1,6 +1,4 @@
 node_modules/
-dist/
-deploy/
 .vite/
 .vite-temp/
 *.tsbuildinfo

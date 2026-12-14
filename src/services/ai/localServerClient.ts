@@ -243,8 +243,11 @@ export async function streamLocalServerChat({
     if (parts.errorMsg) throw new Error(parts.errorMsg);
     const totalMs = Math.max(1, Math.round(performance.now() - startedAt));
     const reply =
-      parts.content ||
-      (includeThinking && parts.thinking ? `*Thinking:* ${parts.thinking}` : '');
+      includeThinking && parts.thinking
+        ? parts.content
+          ? `<think>\n${parts.thinking.trim()}\n</think>\n\n${parts.content}`
+          : `<think>\n${parts.thinking.trim()}\n</think>`
+        : parts.content;
     onToken(reply);
     onStats?.({ ttfbMs: totalMs, totalMs, chunks: 1, tokensPerSec: 0 });
     return reply;
@@ -262,10 +265,13 @@ export async function streamLocalServerChat({
   let firstTokenAt: number | null = null;
   let chunkCount = 0;
 
-  const formatCombined = () => {
+  const formatCombined = (closed = false) => {
     if (!thinkingText || !includeThinking) return answerText;
-    if (!answerText) return `> *Reasoning:* ${thinkingText.trim()}`;
-    return `<details>\n<summary>Model reasoning</summary>\n\n${thinkingText.trim()}\n\n</details>\n\n${answerText}`;
+    const trimmedThinking = thinkingText.trim();
+    if (!answerText) {
+      return closed ? `<think>\n${trimmedThinking}\n</think>` : `<think>\n${trimmedThinking}`;
+    }
+    return `<think>\n${trimmedThinking}\n</think>\n\n${answerText}`;
   };
 
   const consumeLine = (rawLine: string) => {
@@ -328,7 +334,11 @@ export async function streamLocalServerChat({
     tokensPerSec: Number((chunkCount / totalSec).toFixed(1)),
   });
 
-  return formatCombined();
+  const finalText = formatCombined(true);
+  if (!answerText && thinkingText && includeThinking) {
+    onToken(finalText);
+  }
+  return finalText;
 }
 
 /**

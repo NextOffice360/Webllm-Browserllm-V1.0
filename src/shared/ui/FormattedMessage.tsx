@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { BookOpen, Check, ChevronDown, ChevronRight, Copy } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronRight, Copy, Brain } from 'lucide-react';
+import { separateThinkingFromResponse } from '@/core/runtime/thinkingParser';
 import type { ChatCitation } from '@/services/db/database';
 import { Chip } from '@/shared/ui/boardui/chip';
 import { cx } from '@/utils/cx';
@@ -244,18 +245,46 @@ export function FormattedMessage({
   citations?: ChatCitation[];
 }) {
   const [showSources, setShowSources] = useState(false);
-  const blocks = parseMarkdownBlocks(content);
-  const isUrduMessage = hasUrduOrArabicScript(content);
+  const { thinking, answer, isThinkingStreaming } = separateThinkingFromResponse(content);
+  const blocks = parseMarkdownBlocks(answer);
+  const isUrduAnswer = hasUrduOrArabicScript(answer);
+  const isUrduThinking = thinking ? hasUrduOrArabicScript(thinking) : false;
 
   return (
-    <div
-      lang={isUrduMessage ? 'ur' : undefined}
-      className={cx(
-        'space-y-2 text-body-regular leading-relaxed text-text-primary',
-        isUrduMessage && 'font-urdu leading-[2.05]'
+    <div className="space-y-2.5 text-body-regular leading-relaxed text-text-primary">
+      {/* ChatGPT Style Collapsible Reasoning/Thinking Disclosure - Separated from Response */}
+      {thinking && (
+        <details className="group w-full">
+          <summary
+            className="inline-flex items-center gap-1.5 rounded-lg bg-background-secondary-default px-2.5 py-1.5 text-caption-1-medium text-text-secondary transition hover:bg-background-secondary-hover hover:text-text-primary cursor-pointer list-none"
+          >
+            <Brain className={cx('size-3.5 text-accent-500', isThinkingStreaming && 'animate-pulse')} />
+            <span>{isThinkingStreaming ? 'Thinking…' : 'Thought process'}</span>
+            <ChevronRight className="size-3.5 opacity-75 transition-transform group-open:rotate-90" />
+          </summary>
+          <div
+            dir={isUrduThinking ? 'rtl' : 'ltr'}
+            lang={isUrduThinking ? 'ur' : undefined}
+            className={cx(
+              'mt-2 border-s-2 border-accent-500/35 ps-3 py-2 text-caption-1-regular whitespace-pre-wrap break-words text-text-secondary animate-in fade-in slide-in-from-top-1 duration-150',
+              isUrduThinking && 'font-urdu text-right leading-[2.05]'
+            )}
+          >
+            {thinking}
+          </div>
+        </details>
       )}
-    >
-      {blocks.map((b, idx) => {
+
+      {/* Clean Separated Assistant Response */}
+      {answer && (
+        <div
+          lang={isUrduAnswer ? 'ur' : undefined}
+          className={cx(
+            'space-y-2 text-body-regular leading-relaxed text-text-primary',
+            isUrduAnswer && 'font-urdu leading-[2.05]'
+          )}
+        >
+          {blocks.map((b, idx) => {
         if (b.type === 'code') {
           return <CodeBlock key={idx} lang={b.lang} content={b.content} />;
         }
@@ -383,6 +412,8 @@ export function FormattedMessage({
           </p>
         );
       })}
+        </div>
+      )}
 
       {/* NotebookLM-Style Grounded Citations Drawer */}
       {citations && citations.length > 0 && (

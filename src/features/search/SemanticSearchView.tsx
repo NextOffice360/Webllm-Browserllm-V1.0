@@ -573,7 +573,7 @@ export default function SemanticSearchView({
     products.length > 0 ? Math.min(100, Math.round((indexedCount / products.length) * 100)) : 0;
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3.5 sm:gap-4">
+    <div className="flex w-full flex-col gap-3.5 sm:gap-4">
       {/* Collapsible KPI Summary (collapsed by default so Search sits front-and-center) */}
       <Accordion variant="separated" defaultExpandedKeys={[]}>
         <AccordionItem
@@ -582,12 +582,12 @@ export default function SemanticSearchView({
           description={`$${totalCatalogValue.toLocaleString(undefined, { maximumFractionDigits: 0 })} inventory · ${catalogSource === 'mariadb' ? 'PHP + MariaDB' : 'Offline IndexedDB'}`}
         >
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 pt-1">
-        <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:p-4">
+        <div className="rounded-xl bg-background-secondary-default p-3.5">
           <span className="text-caption-1-medium text-text-tertiary">Catalog Items</span>
           <div className="mt-1 text-title-2-semibold text-text-primary tabular-nums">{products.length}</div>
           <span className="text-caption-1-regular text-text-secondary">Local ERP SKUs</span>
         </div>
-        <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:p-4 space-y-1.5">
+        <div className="rounded-xl bg-background-secondary-default p-3.5 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption-1-medium text-text-tertiary">Vector Index</span>
             <span className="text-caption-1-semibold text-text-primary tabular-nums">
@@ -604,14 +604,14 @@ export default function SemanticSearchView({
           />
           <span className="block text-caption-2-regular text-text-secondary">23 MB INT8 Embeddings</span>
         </div>
-        <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card">
+        <div className="rounded-xl bg-background-secondary-default p-3.5">
           <span className="text-caption-1-medium text-text-tertiary">Inventory Value</span>
           <div className="mt-1 text-title-2-semibold text-text-primary tabular-nums">
             ${totalCatalogValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
           </div>
           <span className="text-caption-1-regular text-text-secondary">Stock × unit price</span>
         </div>
-        <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card">
+        <div className="rounded-xl bg-background-secondary-default p-3.5">
           <span className="text-caption-1-medium text-text-tertiary">Storage Backend</span>
           <div className="mt-1 text-headline-semibold text-text-primary">
             {catalogSource === 'mariadb' ? 'PHP + MariaDB' : 'Offline IndexedDB'}
@@ -628,8 +628,8 @@ export default function SemanticSearchView({
         </AccordionItem>
       </Accordion>
 
-      {/* Main Search Card */}
-      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card sm:rounded-3xl sm:p-6">
+      {/* Main Search Workspace (Single flat layer aligned edge-to-edge) */}
+      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-title-2-semibold text-text-primary">Smart Semantic Product Search</h2>

@@ -197,9 +197,9 @@ export default function SettingsHubView({
   const embedSnippet = buildEmbedIframeSnippet(embedBase);
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 sm:gap-5">
+    <div className="flex w-full flex-col gap-4 sm:gap-5">
       {/* Header & Section Switcher */}
-      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card sm:rounded-3xl sm:p-6">
+      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-title-2-semibold text-text-primary">

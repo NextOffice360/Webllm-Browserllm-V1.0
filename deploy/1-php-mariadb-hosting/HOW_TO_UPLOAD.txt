@@ -1,0 +1,13 @@
+SHARED PHP + MARIADB HOSTING — READY-TO-UPLOAD FOLDER
+=====================================================
+
+Upload EVERYTHING inside this folder ("1-php-mariadb-hosting") into your server's
+"public_html/" folder (or a subfolder like "public_html/ai/").
+
+1. Upload index.html, .htaccess, assets/, and php-api/ into public_html/
+   (In cPanel File Manager, enable "Show Hidden Files" so you can see .htaccess)
+2. Make sure HTTPS (SSL / AutoSSL / Let's Encrypt) is enabled for your domain.
+3. Optional (only if you want MariaDB product database instead of browser demo data):
+   - Open phpMyAdmin and import: php-api/schema.sql
+   - Rename php-api/config.example.php -> php-api/config.php and enter your MariaDB password.
+   - In the website UI -> Smart Search -> click "Offline IndexedDB" -> select "PHP + MariaDB Backend".

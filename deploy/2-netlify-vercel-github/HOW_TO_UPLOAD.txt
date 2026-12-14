@@ -1,0 +1,14 @@
+NETLIFY / VERCEL / GITHUB PAGES — READY-TO-UPLOAD FOLDER
+========================================================
+
+- NETLIFY DROP:
+  1. Go to https://app.netlify.com/drop
+  2. Drag and drop THIS ENTIRE FOLDER ("2-netlify-vercel-github") onto the page.
+  (Note: if browser drag-and-drop stalls on the 26MB .wasm file, use Netlify CLI:
+   npx netlify-cli deploy --prod --dir=.)
+
+- VERCEL CLI:
+  Run inside this folder: npx vercel --prod
+
+- GITHUB PAGES:
+  Upload all files inside this folder (index.html, assets/, etc.) to your GitHub Pages branch/repo.

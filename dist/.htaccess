@@ -1,0 +1,50 @@
+# Universal Apache / LiteSpeed config for shared PHP hosting (copied to dist/.htaccess)
+
+DirectoryIndex index.html
+
+<IfModule mod_mime.c>
+  AddType application/wasm .wasm
+  AddType application/javascript .js .mjs
+  AddType application/manifest+json .webmanifest
+  AddType application/json .json
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json application/manifest+json application/wasm
+</IfModule>
+
+# Cache static Vite hashed assets aggressively (filenames contain content hashes)
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType application/wasm "access plus 30 days"
+  ExpiresByType application/javascript "access plus 30 days"
+  ExpiresByType text/css "access plus 30 days"
+</IfModule>
+
+# Enable multi-thread WebAssembly (SharedArrayBuffer) & prevent stale sw.js / index.html caching
+<IfModule mod_headers.c>
+  Header set Cross-Origin-Opener-Policy "same-origin"
+  Header set Cross-Origin-Embedder-Policy "credentialless"
+  <FilesMatch "(sw\.js|index\.html|manifest\.webmanifest)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Ensure subfolder deploys (/ai -> /ai/) keep trailing slash so relative ./assets/ & ./php-api/ resolve accurately
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteCond %{REQUEST_URI} !/$
+  RewriteRule ^(.*[^/])$ $1/ [L,R=301]
+
+  # Never rewrite real files, directories, .php scripts, or php-api/ endpoints
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d [OR]
+  RewriteCond %{REQUEST_URI} ^.*/php-api/ [OR]
+  RewriteCond %{REQUEST_URI} \.php$ [NC]
+  RewriteRule ^ - [L]
+
+  # Fallback to relative index.html for SPA routes inside root or /ai/ subfolder
+  RewriteRule ^ index.html [L]
+</IfModule>

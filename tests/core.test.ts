@@ -22,6 +22,7 @@ import {
   transliterateDevanagariToUrdu,
   urduToRomanForEnglishTts,
 } from '../src/services/media/voice.ts';
+import { separateThinkingFromResponse } from '../src/core/runtime/thinkingParser.ts';
 
 test('evaluateSafeArithmetic handles valid math and rejects code injection', () => {
   assert.equal(evaluateSafeArithmetic('24 * 18 + 10'), 442);
@@ -208,4 +209,25 @@ test('TTS speech extractor strips [Thinking]/<think>, chunks long Urdu text & co
   const roman = urduToRomanForEnglishTts('السلام علیکم آپ کیسے ہیں');
   assert.ok(roman.length > 5);
   assert.equal(/[\u0600-\u06FF]/.test(roman), false);
+});
+
+test('separateThinkingFromResponse separates <think>, legacy <details>, and orphan tags from answer', () => {
+  const withThink = '<think>\nUser asked about identity.\n</think>\n\nمیں ایک مقامی اے آئی اسسٹنٹ ہوں۔';
+  const parsedThink = separateThinkingFromResponse(withThink);
+  assert.equal(parsedThink.thinking, 'User asked about identity.');
+  assert.equal(parsedThink.answer, 'میں ایک مقامی اے آئی اسسٹنٹ ہوں۔');
+  assert.equal(parsedThink.isThinkingStreaming, false);
+
+  const legacyDetails =
+    '<details>\n<summary>Model reasoning</summary>\n\nThe user is asking in Urdu.\n\n</details>\n\nمیرا نام لوکل مائنڈ ہے۔';
+  const parsedLegacy = separateThinkingFromResponse(legacyDetails);
+  assert.equal(parsedLegacy.thinking, 'The user is asking in Urdu.');
+  assert.equal(parsedLegacy.answer, 'میرا نام لوکل مائنڈ ہے۔');
+  assert.equal(parsedLegacy.answer.includes('</details>'), false);
+
+  const streamingOpen = '<think>\nAnalyzing Urdu prompt';
+  const parsedStreaming = separateThinkingFromResponse(streamingOpen);
+  assert.equal(parsedStreaming.thinking, 'Analyzing Urdu prompt');
+  assert.equal(parsedStreaming.answer, '');
+  assert.equal(parsedStreaming.isThinkingStreaming, true);
 });

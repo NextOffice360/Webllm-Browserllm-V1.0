@@ -296,22 +296,20 @@ function WorkspaceContent() {
     disabled: mobileMenuOpen,
     threshold: 58,
     onSwipeRight: () => {
-      if (window.innerWidth < 1024 && !settings.oneHandedRight) {
+      if (window.innerWidth < 1024) {
         setMobileMenuOpen(true);
       }
     },
     onSwipeLeft: () => {
-      if (window.innerWidth < 1024 && settings.oneHandedRight) {
-        setMobileMenuOpen(true);
-      }
+      // Swipe left on main content could navigate tabs (handled by bottomNavSwipeHandlers)
     },
   });
 
   const drawerSwipeHandlers = useSwipe({
     disabled: !mobileMenuOpen,
     threshold: 44,
-    onSwipeLeft: !settings.oneHandedRight ? () => setMobileMenuOpen(false) : undefined,
-    onSwipeRight: settings.oneHandedRight ? () => setMobileMenuOpen(false) : undefined,
+    onSwipeLeft: () => setMobileMenuOpen(false),
+    // onSwipeRight disabled when drawer is open to prevent conflict
   });
 
   const bottomNavSwipeHandlers = useSwipe({
@@ -893,14 +891,9 @@ function WorkspaceContent() {
         </aside>
       )}
 
-      {/* Mobile Off-Canvas Drawer Backdrop (right-side for one-handed reachability, swipeable to close) */}
+      {/* Mobile Off-Canvas Drawer Backdrop (standard LEFT side - industry standard) */}
       {mobileMenuOpen && (
-        <div
-          className={cx(
-            'fixed inset-0 z-40 flex lg:hidden',
-            settings.oneHandedRight ? 'justify-end' : 'justify-start'
-          )}
-        >
+        <div className="fixed inset-0 z-40 flex lg:hidden justify-start">
           <div
             className="fixed inset-0 bg-black/65 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
@@ -910,10 +903,7 @@ function WorkspaceContent() {
             role="dialog"
             aria-modal="true"
             aria-label="Workspace navigation drawer"
-            className={cx(
-              'pb-safe relative z-10 h-full w-[82vw] max-w-[300px] border-border-button-default bg-background-primary-default shadow-2xl',
-              settings.oneHandedRight ? 'rounded-l-2xl border-l' : 'rounded-r-2xl border-r'
-            )}
+            className="pb-safe relative z-10 h-full w-[82vw] max-w-[300px] border-r border-border-button-default bg-background-primary-default shadow-2xl rounded-r-2xl"
           >
             {sidebarContent}
           </aside>
@@ -1000,47 +990,7 @@ function WorkspaceContent() {
 
         {/* Mobile Native PWA Top Header (clean 360px-safe, Right-Handed One-Handed Ergonomics) */}
         <header className="flex min-h-[48px] shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-2 py-1.5 shadow-card lg:hidden">
-          {settings.oneHandedRight ? (
-            <>
-              <div className="flex shrink-0 items-center gap-1">
-                <ThemeToggle compact />
-              </div>
-
-              <span className="min-w-0 flex-1 truncate text-center text-body-2-semibold text-text-primary">
-                {section === 'chat'
-                  ? activeThread?.title || 'LocalMind Chat'
-                  : navItems.find((n) => n.id === section)?.label}
-              </span>
-
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => updateSettings({ showResourceMonitor: !settings.showResourceMonitor })}
-                  aria-pressed={settings.showResourceMonitor}
-                  aria-label="Toggle live system resource monitor"
-                  title={settings.showResourceMonitor ? 'Hide SysMon' : 'Show SysMon'}
-                  className={cx(
-                    'inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border transition-colors',
-                    settings.showResourceMonitor
-                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-500'
-                      : 'border-border-button-default bg-background-secondary-default text-text-secondary'
-                  )}
-                >
-                  <RiPulseLine className="size-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(true)}
-                  aria-label="Open navigation & chats drawer"
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1 text-caption-1-semibold text-text-primary"
-                >
-                  <RiMenuLine className="size-4" />
-                  <span>Menu</span>
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
+              {/* Standard mobile header: Menu on LEFT, Title center, Actions on RIGHT */}
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
@@ -1048,7 +998,7 @@ function WorkspaceContent() {
                 className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1 text-caption-1-semibold text-text-primary"
               >
                 <RiMenuLine className="size-4" />
-                <span>Menu</span>
+                <span className="hidden sm:inline">Menu</span>
               </button>
 
               <span className="min-w-0 flex-1 truncate text-center text-body-2-semibold text-text-primary">
@@ -1074,8 +1024,6 @@ function WorkspaceContent() {
                 </button>
                 <ThemeToggle compact />
               </div>
-            </>
-          )}
         </header>
 
         <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">

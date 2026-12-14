@@ -1,0 +1,12 @@
+node_modules/
+dist/
+deploy/
+.vite/
+.vite-temp/
+*.tsbuildinfo
+php-api/config.php
+.env
+.env.local
+.DS_Store
+Thumbs.db
+node_modules

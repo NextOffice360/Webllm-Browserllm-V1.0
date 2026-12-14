@@ -347,10 +347,12 @@ export interface InstalledVoiceInfo {
 }
 
 export function stripMarkdownForSpeech(raw: string): string {
-  // Strip hidden reasoning / thinking monologues so TTS reads the actual reply cleanly
+  // Strip hidden reasoning / thinking monologues (complete or interrupted/unclosed) so TTS reads the actual reply cleanly
   let cleaned = raw
     .replace(/<details>[\s\S]*?<\/details>/gi, ' ')
-    .replace(/<think>[\s\S]*?<\/think>/gi, ' ');
+    .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
+    .replace(/<think>[\s\S]*$/gi, ' ')
+    .replace(/<\/?(?:details|summary)>/gi, ' ');
 
   // Remove "[Thinking]\n..." header up to the next blank line if an actual reply follows it
   cleaned = cleaned.replace(/^\[Thinking\][\s\S]*?\n\s*\n+/i, '');
