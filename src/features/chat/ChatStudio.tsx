@@ -37,7 +37,6 @@ import {
   Mic,
   Play,
   Server,
-  SlidersHorizontal,
   Square,
   Volume2,
   VolumeX,
@@ -124,7 +123,6 @@ import {
   type AgentThinkingVariant,
 } from '@/components/application/agent-thinking/agent-thinking';
 import { cx } from '@/utils/cx';
-import { AlertBanner } from '@/shared/ui/AlertBanner';
 import { BottomSheet } from '@/shared/ui/bottom-sheet';
 import { Chip } from '@/shared/ui/boardui/chip';
 import { ComposerLoader } from '@/shared/ui/composer-loader';
@@ -306,14 +304,20 @@ export default function ChatStudio({
   }, [capabilities?.shaderF16]);
 
   useEffect(() => {
-    if (!showComposerDropdown) return;
+    if (!showComposerDropdown && !showSourcePicker && mentionFilter === null) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (composerMenuRef.current && !composerMenuRef.current.contains(e.target as Node)) {
         setShowComposerDropdown(false);
+        setShowSourcePicker(false);
+        setMentionFilter(null);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowComposerDropdown(false);
+      if (e.key === 'Escape') {
+        setShowComposerDropdown(false);
+        setShowSourcePicker(false);
+        setMentionFilter(null);
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
     window.addEventListener('keydown', handleEsc);
@@ -321,7 +325,7 @@ export default function ChatStudio({
       document.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [showComposerDropdown]);
+  }, [showComposerDropdown, showSourcePicker, mentionFilter]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -1832,13 +1836,13 @@ export default function ChatStudio({
   return (
     <div className="mx-auto flex h-full min-h-0 flex-1 w-full max-w-4xl flex-col gap-2">
       {/* Compact Studio Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-3 py-2 shadow-card sm:px-4">
+      <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-3 py-1.5 shadow-card sm:px-3.5 sm:py-2">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setShowControlsSheet(true)}
             className="flex min-w-0 items-center gap-2 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-left transition hover:border-accent-500/50 hover:bg-background-secondary-hover"
-            title="Open full model catalog & studio controls"
+            title="Switch model or open Studio Controls"
           >
             <span
               className={cx(
@@ -1890,30 +1894,16 @@ export default function ChatStudio({
           )}
 
           {messages.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => void handleShareTranscript()}
-                title="Copy transcript"
-                className="hidden rounded-xl border border-border-button-default bg-background-secondary-default p-1.5 text-text-secondary hover:text-text-primary sm:inline-flex"
-              >
-                {sharedTranscript ? (
-                  <RiCheckLine className="size-4 text-emerald-500" />
-                ) : (
-                  <RiShareLine className="size-4" />
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={onNewChat}
-                title="Start new thread"
-                className="inline-flex items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
-              >
-                <RiRestartLine className="size-3.5" />
-                <span className="hidden sm:inline">New</span>
-              </button>
-            </>
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={onNewChat}
+              title="Start new thread"
+              className="inline-flex items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
+            >
+              <RiRestartLine className="size-3.5" />
+              <span className="hidden sm:inline">New</span>
+            </button>
           )}
 
           <button
@@ -1934,6 +1924,9 @@ export default function ChatStudio({
             </DropdownTrigger>
             <DropdownPopover aria-label="Chat options" placement="bottom end">
               <DropdownGroup label="Studio & Context">
+                <DropdownItem onSelect={() => setShowControlsSheet(true)}>
+                  <span>Models &amp; Engine Controls</span>
+                </DropdownItem>
                 <DropdownItem onSelect={() => setShowContextModal(true)}>
                   <span className="flex w-full items-center justify-between gap-2">
                     <span>Context Window Budget</span>
@@ -1944,9 +1937,6 @@ export default function ChatStudio({
                 </DropdownItem>
                 <DropdownItem onSelect={() => setUseKnowledgeBase((v) => !v)}>
                   <span>Knowledge Base Grounding: {useKnowledgeBase ? 'ON' : 'OFF'}</span>
-                </DropdownItem>
-                <DropdownItem onSelect={() => setShowControlsSheet(true)}>
-                  <span>Models &amp; Engine Controls</span>
                 </DropdownItem>
               </DropdownGroup>
               {messages.length > 0 && (
@@ -1971,7 +1961,7 @@ export default function ChatStudio({
                   <DropdownGroup label="Memory & Cache">
                     {isReady && (
                       <DropdownItem onSelect={() => void handleUnloadModel()}>
-                        <span className="text-red-500">Unload Model (Free RAM)</span>
+                        <span className="text-status-rose-text font-medium">Unload Model (Free RAM)</span>
                       </DropdownItem>
                     )}
                     {canClearSelectedCache && (
@@ -1984,33 +1974,20 @@ export default function ChatStudio({
               )}
             </DropdownPopover>
           </Dropdown>
-
-          <button
-            type="button"
-            onClick={() => setShowControlsSheet(true)}
-            aria-label="Open model & studio controls"
-            className={cx(
-              'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-caption-1-semibold transition-colors',
-              showControlsSheet
-                ? 'border-accent-500 bg-accent-500/10 text-accent-500'
-                : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
-            )}
-          >
-            <SlidersHorizontal className="size-3.5" />
-            <span className="hidden sm:inline">Studio Controls</span>
-          </button>
         </div>
       </div>
 
-      {/* Incognito / Device Model Vault Persistence Banners */}
+      {/* Compact Vault & Storage Strip (single line so Chat area keeps full vertical focus) */}
       {vault?.storage.isLikelyIncognito && !hideIncognitoNotice && (
-        <AlertBanner
-          tone="warning"
-          title="Temporary / Incognito browser storage detected"
-          description="Models downloaded in Incognito are deleted by your browser when this window closes. Open a normal browser tab or link a Local Vault Folder to keep models permanently."
-          onDismiss={() => setHideIncognitoNotice(true)}
-          action={
-            isFolderVaultSupported() ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-status-yellow-text/30 bg-status-yellow-background px-3 py-1.5 text-caption-1-medium text-status-yellow-text"
+        >
+          <span className="min-w-0 truncate">
+            Incognito storage — models clear on close unless saved to a Vault Folder.
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isFolderVaultSupported() && (
               <button
                 type="button"
                 onClick={async () => {
@@ -2022,36 +1999,45 @@ export default function ChatStudio({
                     toast.error(res.error);
                   }
                 }}
-                className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-caption-1-semibold text-amber-300 hover:bg-amber-500/25"
+                className="rounded-lg border border-status-yellow-text/35 bg-background-primary-default/80 px-2 py-0.5 text-caption-2-semibold text-status-yellow-text hover:brightness-105"
               >
-                Link Disk Folder
+                Link Folder
               </button>
-            ) : undefined
-          }
-        />
+            )}
+            <button
+              type="button"
+              onClick={() => setHideIncognitoNotice(true)}
+              aria-label="Dismiss incognito notice"
+              className="rounded p-0.5 text-status-yellow-text hover:opacity-75"
+            >
+              <RiCloseLine className="size-3.5" />
+            </button>
+          </div>
+        </div>
       )}
 
       {vault?.folderPermissionNeeded && vault.linkedFolderName && (
-        <AlertBanner
-          tone="info"
-          title={`Reconnect "${vault.linkedFolderName}" Local Model Vault`}
-          description="Grant read permission once in this session to detect and load your saved .gguf models without re-downloading."
-          action={
-            <button
-              type="button"
-              onClick={async () => {
-                const granted = await reconnectModelVaultFolder();
-                if (granted) {
-                  toast.success('Local Model Vault reconnected');
-                  await refreshPartialDownloads();
-                }
-              }}
-              className="rounded-lg bg-accent-500 px-3 py-1 text-caption-1-semibold text-white hover:brightness-110"
-            >
-              Reconnect Folder
-            </button>
-          }
-        />
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-status-blue-text/30 bg-status-blue-background px-3 py-1.5 text-caption-1-medium text-status-blue-text"
+        >
+          <span className="min-w-0 truncate">
+            Vault &ldquo;{vault.linkedFolderName}&rdquo; paused — reconnect to load offline GGUFs.
+          </span>
+          <button
+            type="button"
+            onClick={async () => {
+              const granted = await reconnectModelVaultFolder();
+              if (granted) {
+                toast.success('Local Model Vault reconnected');
+                await refreshPartialDownloads();
+              }
+            }}
+            className="shrink-0 rounded-lg bg-accent-500 px-2.5 py-0.5 text-caption-2-semibold text-text-white"
+          >
+            Reconnect
+          </button>
+        </div>
       )}
 
       {/* RAG Context Banner */}
@@ -2451,7 +2437,7 @@ export default function ChatStudio({
                 <button
                   type="button"
                   onClick={() => setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))}
-                  className="text-text-tertiary hover:text-red-400"
+                  className="text-text-tertiary hover:text-status-rose-text"
                   title="Remove file"
                 >
                   <RiCloseLine className="size-3.5" />
@@ -2496,10 +2482,24 @@ export default function ChatStudio({
               aria-label="Reference Knowledge Base Sources"
               className="absolute bottom-full left-0 z-40 mb-2 w-[min(94vw,420px)] max-h-[52dvh] overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-2 shadow-2xl"
             >
-              <div className="flex items-center justify-between gap-2 px-2 py-1">
-                <span className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
-                  Reference Knowledge Source (@)
-                </span>
+              <div className="flex items-center justify-between gap-2 border-b border-separator-border px-2 py-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
+                    Sources (@)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setUseKnowledgeBase((v) => !v)}
+                    className={cx(
+                      'rounded-md border px-1.5 py-0.5 text-caption-2-semibold',
+                      useKnowledgeBase
+                        ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
+                        : 'border-border-button-default text-text-tertiary'
+                    )}
+                  >
+                    Auto RAG: {useKnowledgeBase ? 'ON' : 'OFF'}
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -2852,7 +2852,7 @@ export default function ChatStudio({
                     className={cx(
                       'inline-flex size-8 shrink-0 items-center justify-center rounded-xl transition disabled:opacity-40',
                       isListeningVoice
-                        ? 'animate-pulse bg-red-500/20 text-red-400'
+                        ? 'animate-pulse bg-status-rose-background text-status-rose-text'
                         : 'text-text-secondary hover:bg-background-secondary-default hover:text-accent-500'
                     )}
                   >
@@ -2868,7 +2868,7 @@ export default function ChatStudio({
                       })
                     }
                     title="Switch Voice Language (Urdu ur-PK / English en-US)"
-                    className="hidden rounded-lg border border-border-button-default bg-background-secondary-default px-1.5 py-0.5 text-caption-2-semibold text-text-secondary hover:text-text-primary sm:inline-block"
+                    className="inline-flex h-7 items-center rounded-lg border border-border-button-default bg-background-secondary-default px-1.5 text-caption-2-semibold text-text-secondary hover:text-text-primary"
                   >
                     {VOICE_LANGUAGES.find((v) => v.code === settings.voiceLang)?.shortLabel ?? 'UR'}
                   </button>
@@ -2877,7 +2877,10 @@ export default function ChatStudio({
                   <button
                     type="button"
                     disabled={isLoadingModel || isGenerating}
-                    onClick={() => setShowComposerDropdown((v) => !v)}
+                    onClick={() => {
+                      setShowComposerDropdown((v) => !v);
+                      setShowSourcePicker(false);
+                    }}
                     aria-expanded={showComposerDropdown}
                     title="Switch AI model (Built-in, Dolphin Uncensored, or Local .gguf)"
                     className={cx(
@@ -2888,7 +2891,7 @@ export default function ChatStudio({
                     )}
                   >
                     {activeDolphinSpec && <Flame className="size-3.5 shrink-0 text-amber-500" />}
-                    <span className="max-w-[130px] truncate sm:max-w-[200px]">
+                    <span className="max-w-[110px] truncate sm:max-w-[190px]">
                       {compactModelName}
                     </span>
                     <ChevronDown className="size-3.5 shrink-0 text-text-secondary" />
@@ -2914,35 +2917,6 @@ export default function ChatStudio({
                       @{selectedSources.length > 0 ? ` ${selectedSources.length}` : ' Sources'}
                     </span>
                   </button>
-
-                  {knowledgeDocCount > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setUseKnowledgeBase((v) => !v)}
-                      title="Toggle Knowledge Base RAG context"
-                      className={cx(
-                        'hidden items-center gap-1 rounded-xl border px-2 py-1 text-caption-2-semibold transition sm:inline-flex',
-                        useKnowledgeBase
-                          ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
-                          : 'border-border-button-default bg-background-secondary-default text-text-tertiary hover:text-text-primary'
-                      )}
-                    >
-                      <RiBookOpenLine className="size-3.5" />
-                      <span>KB {useKnowledgeBase ? 'ON' : 'OFF'}</span>
-                    </button>
-                  ) : (
-                    onOpenKnowledgeBase && (
-                      <button
-                        type="button"
-                        onClick={onOpenKnowledgeBase}
-                        title="Upload Knowledge Base docs"
-                        className="hidden items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2 py-1 text-caption-2-semibold text-text-secondary hover:text-text-primary sm:inline-flex"
-                      >
-                        <RiBookOpenLine className="size-3.5 text-accent-500" />
-                        <span>+ KB</span>
-                      </button>
-                    )
-                  )}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -2950,7 +2924,7 @@ export default function ChatStudio({
                     <button
                       type="button"
                       onClick={handleStop}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-1.5 text-caption-1-semibold text-red-400 hover:bg-red-500/25"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-status-rose-text/40 bg-status-rose-background px-3 py-1.5 text-caption-1-semibold text-status-rose-text hover:brightness-105"
                     >
                       <RiStopFill className="size-4" />
                       Stop
@@ -2971,11 +2945,11 @@ export default function ChatStudio({
           </ComposerLoader>
         </div>
 
-        <div className="hidden items-center justify-between gap-2 px-2 text-caption-2-regular text-text-tertiary sm:flex">
-          <span className="truncate">
-            {runtimeStats || status || '100% private in-browser AI · IndexedDB auto-resume & threads'}
-          </span>
-        </div>
+        {(runtimeStats || status) && (
+          <div className="hidden items-center justify-between gap-2 px-2 text-caption-2-regular text-text-tertiary sm:flex">
+            <span className="truncate">{runtimeStats || status}</span>
+          </div>
+        )}
       </div>
 
       {/* Mini Context Window Budget Modal */}
@@ -3020,7 +2994,7 @@ export default function ChatStudio({
                 : 'Local GGUF (wllama WebAssembly)'
         }
       >
-        <Accordion variant="separated" allowsMultipleExpanded defaultExpandedKeys={['builtin', 'dolphin', 'engine']}>
+        <Accordion variant="separated" allowsMultipleExpanded defaultExpandedKeys={['builtin']}>
           <AccordionItem
             id="builtin"
             title="Built-In Edge Models (WebGPU / CPU)"
@@ -3407,7 +3381,7 @@ export default function ChatStudio({
                   void handleUnloadModel();
                   setShowControlsSheet(false);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-caption-1-semibold text-red-400 hover:bg-red-500/20"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-status-rose-text/35 bg-status-rose-background px-3 py-2.5 text-caption-1-semibold text-status-rose-text hover:brightness-105"
               >
                 <RiShutDownLine className="size-4" />
                 Unload Model (Free RAM)

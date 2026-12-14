@@ -4,7 +4,6 @@ import {
   RiBookOpenLine,
   RiCheckLine,
   RiDeleteBinLine,
-  RiDownload2Line,
   RiFileTextLine,
   RiFileUploadLine,
   RiMore2Fill,
@@ -45,7 +44,9 @@ import {
 import { EMBEDDING_MODEL } from '@/services/ai/models';
 import type { ProgressSnapshot } from '@/services/ai/progress';
 import {
+  containsDevanagari,
   startNativeVoiceRecognition,
+  transliterateDevanagariToUrdu,
   tryNativeBrowserTranslate,
   VOICE_LANGUAGES,
 } from '@/services/media/voice';
@@ -269,17 +270,27 @@ export default function KnowledgeBaseView({
 
     voiceStopRef.current = startNativeVoiceRecognition({
       lang: settings.voiceLang,
-      onInterim: (interim) => setQuery(interim),
+      onInterim: (interim) => {
+        const clean =
+          settings.voiceLang.startsWith('ur') && containsDevanagari(interim)
+            ? transliterateDevanagariToUrdu(interim)
+            : interim;
+        setQuery(clean);
+      },
       onFinal: async (spoken) => {
         setIsListening(false);
         voiceStopRef.current = null;
-        let searchInput = spoken;
+        const normalizedSpoken =
+          settings.voiceLang.startsWith('ur') && containsDevanagari(spoken)
+            ? transliterateDevanagariToUrdu(spoken)
+            : spoken;
+        let searchInput = normalizedSpoken;
         if (
           settings.autoTranslateVoiceToEnglish &&
           !settings.voiceLang.startsWith('en')
         ) {
           const translated = await tryNativeBrowserTranslate(
-            spoken,
+            normalizedSpoken,
             settings.voiceLang,
             'en'
           );
@@ -377,11 +388,30 @@ export default function KnowledgeBaseView({
     await indexMissingChunks();
   };
 
+  const runInstantChunkMatches = useCallback(async (trimmed: string) => {
+    const allChunks = await db.knowledgeChunks.toArray();
+    const tokens = trimmed.toLowerCase().split(/\W+/).filter((t) => t.length >= 2);
+    if (tokens.length === 0) return;
+    const instant = allChunks
+      .map((c) => {
+        const hay = `${c.docTitle} ${c.text}`.toLowerCase();
+        const hits = tokens.filter((t) => hay.includes(t)).length;
+        return { ...c, score: hits > 0 ? Math.min(0.95, 0.35 + (hits / tokens.length) * 0.55) : 0 };
+      })
+      .filter((c) => c.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6);
+    if (instant.length > 0) {
+      setResults(instant);
+    }
+  }, []);
+
   const handleSearch = async (textToSearch: string) => {
     const trimmed = textToSearch.trim();
     if (!trimmed || chunks.length === 0) return;
 
     setQuery(trimmed);
+    await runInstantChunkMatches(trimmed);
     setIsBusy(true);
     const worker = ensureWorker();
 
@@ -499,8 +529,8 @@ export default function KnowledgeBaseView({
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-3.5 sm:gap-4">
-      {/* Collapsible KPI & Upload Studio (keeps 2-Pane OCR Reader front-and-center) */}
-      <Accordion variant="separated" allowsMultipleExpanded defaultExpandedKeys={['upload']}>
+      {/* Collapsible Upload & Metrics (collapsed by default once docs exist so Reader stays top) */}
+      <Accordion variant="separated" defaultExpandedKeys={[]}>
         <AccordionItem
           id="kb-kpis"
           title={`Knowledge Metrics (${docs.length} docs · ${chunks.length} chunks · ${indexPct}% indexed)`}
@@ -609,36 +639,6 @@ export default function KnowledgeBaseView({
               </p>
             </div>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept={ALL_SUPPORTED_DOCUMENT_ACCEPT}
-            onChange={(e) => {
-              void handleFilesSelected(e.target.files ? Array.from(e.target.files) : []);
-              e.target.value = '';
-            }}
-            className="hidden"
-          />
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={(e) => {
-              void handleFilesSelected(e.target.files ? Array.from(e.target.files) : []);
-              e.target.value = '';
-            }}
-            className="hidden"
-          />
-          <input
-            ref={importJsonRef}
-            type="file"
-            accept=".json"
-            onChange={(e) => void handleImportJson(e)}
-            className="hidden"
-          />
-
           <div className="mt-1 flex flex-wrap justify-center gap-2">
             <button
               type="button"
@@ -656,31 +656,137 @@ export default function KnowledgeBaseView({
               <Camera className="size-4 text-accent-500" />
               Camera Scan (OCR)
             </button>
+          </div>
+        </div>
+
+        {/* Dropzone wrapper end */}
+      </section>
+        </AccordionItem>
+      </Accordion>
+
+      {/* Main Search & 2-Pane Document Studio */}
+      <section
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragging(true);
+        }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragging(false);
+          void handleFilesSelected(Array.from(e.dataTransfer.files));
+        }}
+        className={cx(
+          'rounded-2xl border bg-background-primary-default p-4 shadow-card transition-colors sm:rounded-3xl sm:p-5',
+          isDragging ? 'border-accent-500 ring-2 ring-accent-500/25' : 'border-border-button-default'
+        )}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={ALL_SUPPORTED_DOCUMENT_ACCEPT}
+          onChange={(e) => {
+            void handleFilesSelected(e.target.files ? Array.from(e.target.files) : []);
+            e.target.value = '';
+          }}
+          className="hidden"
+        />
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={(e) => {
+            void handleFilesSelected(e.target.files ? Array.from(e.target.files) : []);
+            e.target.value = '';
+          }}
+          className="hidden"
+        />
+        <input
+          ref={importJsonRef}
+          type="file"
+          accept=".json"
+          onChange={(e) => void handleImportJson(e)}
+          className="hidden"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-separator-border">
+          <div>
+            <h2 className="text-title-2-semibold text-text-primary">Docs, OCR &amp; Knowledge Base</h2>
+            <p className="text-caption-1-regular text-text-secondary">
+              {docs.length} source(s) · {chunks.length} chunks · OCR {settings.ocrLang.toUpperCase()}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-3 py-1.5 text-caption-1-semibold text-text-white shadow-nav-selected hover:brightness-[1.06]"
+            >
+              <RiFileUploadLine className="size-3.5" />
+              Upload
+            </button>
+            <button
+              type="button"
+              onClick={() => cameraInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
+            >
+              <Camera className="size-3.5 text-accent-500" />
+              <span className="hidden sm:inline">Scan OCR</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowNoteForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default px-3.5 py-2 text-body-2-medium text-text-primary hover:bg-background-primary-hover"
+              className="inline-flex items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
             >
-              <RiAddLine className="size-4" />
-              {showNoteForm ? 'Cancel Note' : 'Paste Text / Note'}
+              <RiAddLine className="size-3.5" />
+              <span className="hidden sm:inline">Note</span>
             </button>
-            <button
-              type="button"
-              onClick={() => importJsonRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default px-3.5 py-2 text-body-2-medium text-text-secondary hover:text-text-primary"
-            >
-              Import KB (.json)
-            </button>
-            {docs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void handleExportJson()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default px-3.5 py-2 text-body-2-medium text-text-secondary hover:text-text-primary"
+            <Dropdown>
+              <DropdownTrigger
+                aria-label="Knowledge base actions"
+                className="inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
               >
-                <RiDownload2Line className="size-4" />
-                Export KB (.json)
-              </button>
-            )}
+                <RiMore2Fill className="size-4" />
+              </DropdownTrigger>
+              <DropdownPopover aria-label="Knowledge Base options" placement="bottom end">
+                {chunks.length > 0 && indexedCount < chunks.length && (
+                  <DropdownItem onSelect={() => void handleIndexAll()}>
+                    <span>Index {chunks.length - indexedCount} Pending Chunks</span>
+                  </DropdownItem>
+                )}
+                <DropdownItem onSelect={() => importJsonRef.current?.click()}>
+                  <span>Import KB Backup (.json)</span>
+                </DropdownItem>
+                {docs.length > 0 && (
+                  <DropdownItem onSelect={() => void handleExportJson()}>
+                    <span>Export KB Backup (.json)</span>
+                  </DropdownItem>
+                )}
+                {modelReady && (
+                  <DropdownItem onSelect={() => handleStopOrUnload('unloaded')}>
+                    <span>Unload Embedding Model</span>
+                  </DropdownItem>
+                )}
+                {docs.length > 0 && (
+                  <>
+                    <DropdownDivider />
+                    <DropdownItem
+                      onSelect={() => {
+                        void clearKnowledgeBase().then(async () => {
+                          setResults([]);
+                          setSelectedDocId(null);
+                          await refreshLibrary();
+                          setStatus('Cleared all Knowledge Base documents.');
+                        });
+                      }}
+                    >
+                      <span className="text-status-rose-text font-medium">Clear All Documents</span>
+                    </DropdownItem>
+                  </>
+                )}
+              </DropdownPopover>
+            </Dropdown>
           </div>
         </div>
 
@@ -688,7 +794,7 @@ export default function KnowledgeBaseView({
         {showNoteForm && (
           <form
             onSubmit={(e) => void handleSaveNote(e)}
-            className="mt-4 flex flex-col gap-3 rounded-2xl border border-separator-border bg-background-secondary-default p-4"
+            className="mt-3.5 flex flex-col gap-3 rounded-2xl border border-separator-border bg-background-secondary-default p-4"
           >
             <input
               required
@@ -699,32 +805,32 @@ export default function KnowledgeBaseView({
             />
             <textarea
               required
-              rows={5}
+              rows={4}
               value={noteBody}
               onChange={(e) => setNoteBody(e.target.value)}
               placeholder="Paste your documentation, policy, invoice notes, or FAQ here..."
               className="rounded-xl border border-border-button-default bg-background-primary-default px-3 py-2 text-body-2-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring"
             />
-            <div>
+            <div className="flex items-center gap-2">
               <button
                 type="submit"
                 className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2 text-caption-1-semibold text-text-white"
               >
                 Save to Knowledge Base
               </button>
+              <button
+                type="button"
+                onClick={() => setShowNoteForm(false)}
+                className="rounded-xl border border-border-button-default bg-background-primary-default px-3 py-2 text-caption-1-medium text-text-secondary"
+              >
+                Cancel
+              </button>
             </div>
           </form>
         )}
 
-        {/* Quick Note / Dropzone wrapper end */}
-      </section>
-        </AccordionItem>
-      </Accordion>
-
-      {/* Main Search & 2-Pane Document Studio */}
-      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card sm:rounded-3xl sm:p-6">
         {/* Index & Search Bar */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="mt-3.5 flex flex-wrap items-center gap-2">
           <form
             className="flex min-w-0 flex-1 gap-2"
             onSubmit={(e) => {
@@ -772,7 +878,7 @@ export default function KnowledgeBaseView({
                 aria-label={isListening ? 'Stop voice search' : 'Start voice search'}
                 className={
                   isListening
-                    ? 'inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-500/20 text-red-400 animate-pulse'
+                    ? 'inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-status-rose-background text-status-rose-text animate-pulse'
                     : 'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-background-primary-default hover:text-accent-500 disabled:opacity-40'
                 }
               >
@@ -783,7 +889,7 @@ export default function KnowledgeBaseView({
               <button
                 type="button"
                 onClick={() => handleStopOrUnload('stopped')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-4 py-2 text-body-2-semibold text-red-400"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-status-rose-text/35 bg-status-rose-background px-4 py-2 text-body-2-semibold text-status-rose-text"
               >
                 <RiStopFill className="size-4" />
                 Stop
@@ -900,7 +1006,7 @@ export default function KnowledgeBaseView({
                     await refreshLibrary();
                     setStatus('Cleared all Knowledge Base documents.');
                   }}
-                  className="inline-flex items-center gap-1 text-caption-1-medium text-red-400 hover:underline"
+                  className="inline-flex items-center gap-1 text-caption-1-medium text-status-rose-text hover:underline"
                 >
                   <RiDeleteBinLine className="size-3.5" />
                   Clear All
@@ -1140,7 +1246,10 @@ export default function KnowledgeBaseView({
                 {inspectorTab === 'text' ? (
                   <div
                     dir="auto"
-                    className="mt-3 max-h-[380px] flex-1 overflow-y-auto rounded-xl border border-separator-border bg-background-primary-default p-4 text-body-2-regular leading-relaxed whitespace-pre-wrap break-words text-text-primary"
+                    className={cx(
+                      'mt-3 max-h-[380px] flex-1 overflow-y-auto rounded-xl border border-separator-border bg-background-primary-default p-4 text-body-2-regular whitespace-pre-wrap break-words text-text-primary',
+                      /[\u0600-\u06FF]/.test(activeDocFullText) ? 'font-urdu leading-[2.05]' : 'leading-relaxed'
+                    )}
                   >
                     {activeDocFullText || 'No extracted text available.'}
                   </div>

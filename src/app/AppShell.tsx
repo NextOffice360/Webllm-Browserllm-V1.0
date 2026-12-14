@@ -12,7 +12,6 @@ import {
   RiMenuLine,
   RiNotification3Line,
   RiPushpinLine,
-  RiRobot2Line,
   RiSearchLine,
   RiSettings4Line,
   RiSideBarLine,
@@ -68,7 +67,7 @@ import { triggerNativePwaInstall, usePwaStatus } from '@/services/pwa/installMan
 import { useSwipe } from '@/shared/hooks/useSwipe';
 import { DirectionProvider } from '@/shared/ui/boardui/direction';
 import { toast, Toaster } from '@/shared/ui/boardui/toast';
-import { ThemeToggle } from '@/shared/ui/theme-toggle';
+import { applyTheme, ThemeToggle } from '@/shared/ui/theme-toggle';
 import { cx } from '@/utils/cx';
 
 type ActiveSection = PluginSection;
@@ -526,13 +525,13 @@ function WorkspaceContent() {
         </div>
       )}
 
-      {/* Footer: PWA Install, Engine Badge, Account Lock, Theme */}
+      {/* Footer: Compact Account & Theme */}
       <div className="mt-auto flex flex-col gap-2 border-t border-separator-border pt-3">
         {!sidebarCollapsed && showInstallPill && (
           <button
             type="button"
             onClick={() => void handleInstallApp()}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2.5 py-2 text-caption-1-semibold text-accent-500 hover:bg-accent-500/20"
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2.5 py-2 text-caption-1-semibold text-accent-500 hover:bg-accent-500/20 lg:hidden"
           >
             <RiSmartphoneLine className="size-4" />
             <span>Install Native App</span>
@@ -540,103 +539,76 @@ function WorkspaceContent() {
         )}
 
         {!sidebarCollapsed && (
-          <>
-            <div className="flex items-center justify-between rounded-xl border border-separator-border bg-background-secondary-default px-2.5 py-2 text-caption-1-medium">
+          <div className="rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className={cx(
-                    'size-2.5 shrink-0 rounded-full',
-                    engineBadge.ready
-                      ? 'bg-emerald-500'
-                      : capabilities?.webgpuAvailable
-                        ? 'bg-accent-500'
-                        : 'bg-amber-500'
-                  )}
-                />
-                <span className="truncate text-text-primary">
-                  {engineBadge.ready
-                    ? `${engineBadge.label}`
-                    : capabilities?.crossOriginIsolated
-                      ? `CPU Multi-Thread (${capabilities.recommendedCpuThreads}T)`
-                      : capabilities?.webgpuAvailable
-                        ? 'WebGPU Ready'
-                        : 'CPU / GGUF Mode'}
+                <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-500/15 text-accent-500">
+                  <RiUser3Line className="size-4" />
                 </span>
-              </div>
-              <RiRobot2Line className="size-4 shrink-0 text-text-secondary" />
-            </div>
-
-            <div className="rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-500/15 text-accent-500">
-                    <RiUser3Line className="size-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-caption-1-semibold text-text-primary">
-                      {session.name}
-                    </div>
-                    <div className="truncate text-caption-2-medium text-text-secondary">
-                      {session.isDemo ? 'Demo Account' : session.role}
-                    </div>
+                <div className="min-w-0">
+                  <div className="truncate text-caption-1-semibold text-text-primary">
+                    {session.name}
+                  </div>
+                  <div className="truncate text-caption-2-medium text-text-secondary">
+                    {session.isDemo ? 'Demo Account' : session.role}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowPinEditor((v) => !v)}
+                  title="Set Quick Unlock PIN"
+                  className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
+                >
+                  <RiKey2Line className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLock}
+                  title="Lock Screen"
+                  className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
+                >
+                  <RiLock2Line className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    signOutSession();
+                    setSession(null);
+                  }}
+                  title="Sign Out"
+                  className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-red-500"
+                >
+                  <RiLogoutBoxRLine className="size-4" />
+                </button>
+              </div>
+            </div>
+
+            {showPinEditor && (
+              <form onSubmit={(e) => void handleSavePin(e)} className="mt-2 flex flex-col gap-1.5">
+                <div className="flex gap-1.5">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    pattern="\d{4,6}"
+                    required
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="4–6 digit PIN"
+                    className="min-w-0 flex-1 rounded-lg border border-border-button-default bg-background-primary-default px-2.5 py-1 text-caption-1-regular text-text-primary outline-none"
+                  />
                   <button
-                    type="button"
-                    onClick={() => setShowPinEditor((v) => !v)}
-                    title="Set Quick Unlock PIN"
-                    className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
+                    type="submit"
+                    className="rounded-lg bg-accent-500 px-2.5 py-1 text-caption-1-semibold text-text-white"
                   >
-                    <RiKey2Line className="size-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLock}
-                    title="Lock Screen"
-                    className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
-                  >
-                    <RiLock2Line className="size-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      signOutSession();
-                      setSession(null);
-                    }}
-                    title="Sign Out"
-                    className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-red-500"
-                  >
-                    <RiLogoutBoxRLine className="size-4" />
+                    Save
                   </button>
                 </div>
-              </div>
-
-              {showPinEditor && (
-                <form onSubmit={(e) => void handleSavePin(e)} className="mt-2 flex flex-col gap-1.5">
-                  <div className="flex gap-1.5">
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      pattern="\d{4,6}"
-                      required
-                      value={pinInput}
-                      onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="4–6 digit PIN"
-                      className="min-w-0 flex-1 rounded-lg border border-border-button-default bg-background-primary-default px-2.5 py-1 text-caption-1-regular text-text-primary outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-accent-500 px-2.5 py-1 text-caption-1-semibold text-text-white"
-                    >
-                      Save
-                    </button>
-                  </div>
-                  {pinMsg && <span className="text-caption-2-medium text-text-secondary">{pinMsg}</span>}
-                </form>
-              )}
-            </div>
-          </>
+                {pinMsg && <span className="text-caption-2-medium text-text-secondary">{pinMsg}</span>}
+              </form>
+            )}
+          </div>
         )}
 
         <div className={cx('flex items-center gap-1', sidebarCollapsed ? 'flex-col' : 'justify-between')}>
@@ -650,7 +622,15 @@ function WorkspaceContent() {
               <RiLock2Line className="size-4" />
             </button>
           ) : (
-            <span className="text-caption-1-medium text-text-secondary">Theme</span>
+            <span className="inline-flex items-center gap-1.5 text-caption-1-medium text-text-secondary">
+              <span
+                className={cx(
+                  'size-2 rounded-full',
+                  engineBadge.ready ? 'bg-emerald-500' : capabilities?.webgpuAvailable ? 'bg-accent-500' : 'bg-amber-500'
+                )}
+              />
+              {engineBadge.ready ? engineBadge.label : 'Theme'}
+            </span>
           )}
           <ThemeToggle className={sidebarCollapsed ? 'px-2' : ''} />
         </div>
@@ -666,7 +646,14 @@ function WorkspaceContent() {
 
       <GlobalCommandPalette
         isOpen={paletteOpen}
-        onOpenChange={setPaletteOpen}
+        onOpenChange={(open) => {
+          setPaletteOpen(open);
+          if (open) {
+            setRuntimeDrawerOpen(false);
+            setInstallHelpOpen(false);
+            setMobileMenuOpen(false);
+          }
+        }}
         threads={threads}
         showInstallApp={showInstallPill}
         onNavigate={(target) => {
@@ -680,13 +667,17 @@ function WorkspaceContent() {
         }}
         onNewChat={() => void handleNewChat()}
         onToggleTheme={() => {
-          const root = document.documentElement;
-          const nextDark = !root.classList.contains('dark');
-          root.classList.toggle('dark', nextDark);
-          localStorage.setItem('theme', nextDark ? 'dark' : 'light');
+          const next = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+          applyTheme(next);
         }}
-        onOpenRuntimeDrawer={() => setRuntimeDrawerOpen(true)}
-        onInstallApp={() => void handleInstallApp()}
+        onOpenRuntimeDrawer={() => {
+          setPaletteOpen(false);
+          setRuntimeDrawerOpen(true);
+        }}
+        onInstallApp={() => {
+          setPaletteOpen(false);
+          void handleInstallApp();
+        }}
       />
 
       {/* PWA Install Diagnostic & Instructions Modal (when native browser prompt isn't surfaced automatically) */}
@@ -892,11 +883,15 @@ function WorkspaceContent() {
             </Chip>
             <button
               type="button"
-              onClick={() => setRuntimeDrawerOpen(true)}
+              onClick={() => {
+                setPaletteOpen(false);
+                setInstallHelpOpen(false);
+                setRuntimeDrawerOpen(true);
+              }}
               className="relative inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-secondary hover:text-text-primary"
             >
               <RiCpuLine className="size-3.5 text-accent-500" />
-              <span>Telemetry &amp; Inbox</span>
+              <span>Telemetry</span>
               {unreadNotificationsCount > 0 && (
                 <span className="size-2 rounded-full bg-accent-500" />
               )}
@@ -957,7 +952,11 @@ function WorkspaceContent() {
             </button>
             <button
               type="button"
-              onClick={() => setRuntimeDrawerOpen(true)}
+              onClick={() => {
+                setPaletteOpen(false);
+                setMobileMenuOpen(false);
+                setRuntimeDrawerOpen(true);
+              }}
               aria-label="Activity & telemetry drawer"
               className="relative inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
             >

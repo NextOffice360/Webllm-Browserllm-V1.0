@@ -4,11 +4,8 @@ import {
   RiArchiveLine,
   RiCheckLine,
   RiDatabase2Line,
-  RiDownload2Line,
-  RiFileUploadLine,
   RiMore2Fill,
   RiRefreshLine,
-  RiRestartLine,
   RiSearchLine,
   RiServerLine,
   RiShutDownLine,
@@ -36,7 +33,9 @@ import {
 import { EMBEDDING_MODEL } from '@/services/ai/models';
 import type { ProgressSnapshot } from '@/services/ai/progress';
 import {
+  containsDevanagari,
   startNativeVoiceRecognition,
+  transliterateDevanagariToUrdu,
   tryNativeBrowserTranslate,
   VOICE_LANGUAGES,
 } from '@/services/media/voice';
@@ -346,23 +345,33 @@ export default function SemanticSearchView({
 
     voiceStopRef.current = startNativeVoiceRecognition({
       lang: settings.voiceLang,
-      onInterim: (interim) => setQuery(interim),
+      onInterim: (interim) => {
+        const clean =
+          settings.voiceLang.startsWith('ur') && containsDevanagari(interim)
+            ? transliterateDevanagariToUrdu(interim)
+            : interim;
+        setQuery(clean);
+      },
       onFinal: async (spoken) => {
         setIsListening(false);
         voiceStopRef.current = null;
-        let searchInput = spoken;
+        const normalizedSpoken =
+          settings.voiceLang.startsWith('ur') && containsDevanagari(spoken)
+            ? transliterateDevanagariToUrdu(spoken)
+            : spoken;
+        let searchInput = normalizedSpoken;
         if (
           settings.autoTranslateVoiceToEnglish &&
           !settings.voiceLang.startsWith('en')
         ) {
           const translated = await tryNativeBrowserTranslate(
-            spoken,
+            normalizedSpoken,
             settings.voiceLang,
             'en'
           );
           if (translated) {
             searchInput = translated;
-            setStatus(`Voice (${spoken}) -> Translated: "${translated}"`);
+            setStatus(`Voice (${normalizedSpoken}) -> Translated: "${translated}"`);
           }
         }
         setQuery(searchInput);
@@ -381,11 +390,30 @@ export default function SemanticSearchView({
     });
   };
 
+  const runInstantKeywordMatches = useCallback(async (trimmed: string) => {
+    const all = await db.products.toArray();
+    const tokens = trimmed.toLowerCase().split(/\W+/).filter((t) => t.length >= 2);
+    if (tokens.length === 0) return;
+    const instant = all
+      .map((p) => {
+        const hay = `${p.name} ${p.category} ${p.sku} ${p.description}`.toLowerCase();
+        const hits = tokens.filter((t) => hay.includes(t)).length;
+        return { ...p, score: hits > 0 ? Math.min(0.95, 0.35 + (hits / tokens.length) * 0.55) : 0 };
+      })
+      .filter((p) => p.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6);
+    if (instant.length > 0) {
+      setResults(instant);
+    }
+  }, []);
+
   const runSearch = async (textToSearch: string) => {
     const trimmed = textToSearch.trim();
     if (!trimmed) return;
 
     setQuery(trimmed);
+    await runInstantKeywordMatches(trimmed);
     setIsBusy(true);
     const worker = ensureWorker();
 
@@ -546,8 +574,8 @@ export default function SemanticSearchView({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-3.5 sm:gap-4">
-      {/* Collapsible KPI Row (BoardUI Accordion + Meter) */}
-      <Accordion variant="separated" defaultExpandedKeys={['kpis']}>
+      {/* Collapsible KPI Summary (collapsed by default so Search sits front-and-center) */}
+      <Accordion variant="separated" defaultExpandedKeys={[]}>
         <AccordionItem
           id="kpis"
           title={`Catalog & Vector Overview (${products.length} SKUs · ${indexPercent}% indexed)`}
@@ -769,7 +797,7 @@ export default function SemanticSearchView({
               title={`Voice search (${settings.voiceLang})`}
               className={
                 isListening
-                  ? 'inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-500/20 text-red-400 animate-pulse'
+                  ? 'inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-status-rose-background text-status-rose-text animate-pulse'
                   : 'inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-background-primary-default hover:text-accent-500'
               }
             >
@@ -780,7 +808,7 @@ export default function SemanticSearchView({
             <button
               type="button"
               onClick={() => handleStopOrUnload('stopped')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-4 py-2.5 text-body-2-semibold text-red-400 hover:bg-red-500/25"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-status-rose-text/35 bg-status-rose-background px-4 py-2.5 text-body-2-semibold text-status-rose-text hover:brightness-105"
             >
               <RiStopFill className="size-4" />
               Stop
@@ -838,7 +866,7 @@ export default function SemanticSearchView({
           />
         )}
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <input
             ref={importFileRef}
             type="file"
@@ -854,30 +882,6 @@ export default function SemanticSearchView({
             <RiAddLine className="size-4" />
             {showAddForm ? 'Cancel' : 'Add Product'}
           </button>
-          <button
-            type="button"
-            onClick={() => importFileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
-          >
-            <RiFileUploadLine className="size-4" />
-            Import CSV / Excel / JSON
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportCatalogCsv()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-medium text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
-          >
-            <RiDownload2Line className="size-4" />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleResetCatalog()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-medium text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
-          >
-            <RiRestartLine className="size-4" />
-            Reset Demo Items
-          </button>
           {results.length > 0 && onUseResultsInChat && (
             <button
               type="button"
@@ -885,7 +889,7 @@ export default function SemanticSearchView({
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-3.5 py-1.5 text-caption-1-semibold text-text-white shadow-nav-selected hover:brightness-[1.06]"
             >
               <RiSparkling2Line className="size-4" />
-              Ask AI About These Results
+              Ask AI About Results
             </button>
           )}
         </div>

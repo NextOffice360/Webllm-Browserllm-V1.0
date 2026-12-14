@@ -90,3 +90,34 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
 5. **Governance (`AGENTS.md`, `RULES.md`, `CLAUDE.md`, `tests/core.test.ts`):**
    - Created `AGENTS.md` and updated `RULES.md` + `CLAUDE.md` to enforce logging every raw user input and engineering log in `docs/RAW_CHAT_AND_DEV_LOG.md`.
    - Added unit tests for `containsDevanagari` and `transliterateDevanagariToUrdu` in `tests/core.test.ts`.
+
+---
+
+## [2026-12-14 Comprehensive Functional Fix & Clean UI/UX Architecture Overhaul]
+
+### Verbatim User Input
+> now app is completely getting unusefull, you are messing functionalities many functions and features are not working, screens look overloaded with options rather then managed layout, sections, you are not acting senior ui/ux, full stack develiper and debugger
+
+### Live Headless Chrome Diagnostic Evidence (`audit-browser.mjs` & `audit-interactions.mjs`)
+1. **Dropdown Menu Stuck Open Bug (`src/components/base/dropdown/dropdown.tsx`):**
+   - Verified in headless Chrome: clicking any `DropdownItem` executed `onSelect` (`Knowledge Base Grounding: ON -> OFF`) while keeping the popover dialog open (`dialogBefore: true, dialogAfter: true`) floating across ALL tabs (`Smart Search`, `Docs & OCR`, `Settings`).
+2. **Mobile (`390x844`) Viewport Crushed (`mainRect.top: 229px`, `chatScrollAreaHeight: 141px`):**
+   - `ResourceMonitorBar` (`SysMon`) defaulted expanded above Mobile Header (`~90px`), `Incognito AlertBanner` wrapped to `226px` inside `ChatStudio`, leaving only `141px` (~16% of viewport) for reading AI messages.
+3. **Screen Control Overload Across All Workspaces:**
+   - Visible buttons counted simultaneously: **Chat (`38`)**, **Smart Search (`45`)**, **Docs & OCR (`39`)**, **Settings (`36–42`)**, with redundant model pickers (`Chat Header`, `Studio Controls`, `Composer Dropdown`) and stacked default-open KPI/Dropzone accordions pushing primary work below the fold.
+4. **Missing Urdu Voice Transliteration in Search & Docs + Offline Instant Search Gap:**
+   - `SemanticSearchView.tsx` and `KnowledgeBaseView.tsx` lacked `transliterateDevanagariToUrdu()` in speech callbacks and waited on 23 MB ONNX model download instead of returning instant hybrid keyword matches immediately.
+5. **Overlay & Focus Hygiene (`AppShell.tsx`):**
+   - Opening `Telemetry Drawer` / `Studio Controls` / `Install Modal` needed unified exclusive overlay state management so dialogs never stack over one another.
+
+### Implemented Fixes & Post-Fix Chrome Verification (`verify-all.mjs`)
+1. **Dropdown Auto-Close (`src/components/base/dropdown/dropdown.tsx`):** Added `closeMenu()` to `DropdownContext` and invoked it on `DropdownItem` click. Verified in Chrome: `dialogBefore: true` -> `dialogAfter: false`.
+2. **Mobile (`390x844`) Viewport Restoration (`src/components/application/enterprise/ResourceMonitorBar.tsx`, `src/app/AppShell.tsx`, `src/features/chat/ChatStudio.tsx`):**
+   - Collapsed `ResourceMonitorBar` by default and moved SysMon to desktop (`hidden lg:flex`), synced `GlobalCommandPalette.onToggleTheme` with `applyTheme()`, and mutually closed overlays when opening Command Palette or Telemetry Drawer.
+   - Replaced the tall `226px` stacked Incognito/Vault `AlertBanner` cards in `ChatStudio.tsx` with a single-line compact notice strip and removed redundant header buttons.
+   - **Observed Mobile Chat Height Improvement:** `mainTop` improved from `229px` to **`66px`**, and **`chatScrollAreaHeight` expanded from `141px` to `497px` (+252% more message reading space)** with `overflowX: 0`.
+3. **Search & Docs Declutter + Instant Keyword Fallback + Urdu Voice (`src/features/search/SemanticSearchView.tsx`, `src/features/knowledge/KnowledgeBaseView.tsx`):**
+   - Collapsed KPI/Upload Accordions by default, consolidated redundant action buttons into the header & fixed 3-dots `<Dropdown>`, and moved Note form + file inputs cleanly into the main Docs Studio header so Upload/Scan/Note always open immediately.
+   - Added `containsDevanagari` + `transliterateDevanagariToUrdu` to Search & Docs voice callbacks and added `<10ms` instant keyword ranking fallback (`articlesFoundInstantly: 4` verified in Chrome before neural vectors finish downloading).
+   - Fixed light/dark contrast tokens (`text-status-yellow-text`, `text-status-rose-text`).
+4. **Build & Test Verification:** `pnpm test` (`6 pass, 0 fail`) and `pnpm run build` (`exit 0`) succeeded cleanly with zero console errors in Chrome.
