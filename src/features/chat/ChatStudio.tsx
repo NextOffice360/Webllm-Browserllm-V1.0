@@ -1512,6 +1512,20 @@ export default function ChatStudio({
     const needsWllamaReload =
       backend === 'wllama-gguf' && (!wllamaRef.current || !wllamaRef.current.isModelLoaded());
     if (!backend || loadedModeRef.current !== modelMode || needsWllamaReload) {
+      // Never silently start a multi-hundred-MB download on Enter while the
+      // user thinks nothing happened. Built-in models require an explicit
+      // Download & Load tap (welcome screen / model sheet); Live API and
+      // already-cached models load immediately.
+      const needsExplicitDownload =
+        isChatModelKey(modelMode) && !isSelectedBuiltInCached && !isCachedInWebLLM;
+      if (needsExplicitDownload) {
+        setMessages(previousHistory);
+        setPrompt(userText);
+        setErrorMsg(
+          `${compactModelName} is not downloaded yet. Tap “Download & Load” above (or open the model switcher) — a first download can be several hundred MB. Your message is kept in the box.`
+        );
+        return;
+      }
       backend = await ensureModelLoaded(modelMode, enginePreference);
       if (!backend) {
         setMessages(previousHistory);
@@ -3355,7 +3369,9 @@ export default function ChatStudio({
               Recommended: <strong className="text-text-primary">{capabilities ? CHAT_MODELS[capabilities.recommendedModel].label : '—'}</strong>.
               Vision/multimodal tasks use an attached image (OCR/camera) or a local vision GGUF/server model — text models below do not inspect images directly.
             </p>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup">
+            {/* Single-column list rows: the sheet is only ~440px wide, so a
+                2-col grid crushed cards to 175px towers (user-picked bug). */}
+            <div className="flex flex-col gap-2" role="radiogroup">
             {(Object.keys(CHAT_MODELS) as ChatModelKey[]).map((key) => {
               const item = CHAT_MODELS[key];
               const selected = modelMode === key;
@@ -3371,51 +3387,39 @@ export default function ChatStudio({
                   onClick={() => void handleSelectMode(key)}
                   aria-describedby={`model-hw-${key}`}
                   className={cx(
-                    'flex flex-col items-start rounded-2xl border p-3 text-left transition-colors disabled:opacity-50',
+                    'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left shadow-xs transition-colors disabled:opacity-50',
                     selected
                       ? 'border-accent-500 bg-accent-500/12 text-text-primary'
                       : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary'
                   )}
                 >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-body-2-semibold text-text-primary">
-                        {FRIENDLY_TAGS[key].shortName}
-                      </span>
-                      <span className="rounded bg-background-primary-default px-1.5 py-0.5 text-caption-2-semibold capitalize text-text-secondary">
-                        {item.tier}
-                      </span>
-                      {isRecommended && (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-caption-2-semibold text-emerald-500">
-                          Recommended
-                        </span>
-                      )}
-                      {(isCachedGpu || isCachedCpu) && (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-caption-2-semibold text-emerald-500">
-                          Cached
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-caption-2-medium text-text-tertiary">
-                      {item.approxDownloadLabel}
+                  <span className="min-w-0 space-y-1">
+                    <span className="flex flex-wrap items-center gap-1.5 text-body-2-semibold text-text-primary">
+                      {item.label}
+                      <Chip variant="caption" color="soft">{item.params}</Chip>
+                      <span className="capitalize">{item.tier}</span>
+                      {isRecommended && <Chip variant="caption" color="lime">Recommended</Chip>}
+                      {(isCachedGpu || isCachedCpu) && <Chip variant="caption" color="lime">Cached</Chip>}
                     </span>
-                  </div>
-                  <span className="mt-0.5 text-caption-1-regular text-text-secondary">
-                    {item.label} ({item.params}) · {item.contextTokens.toLocaleString()} ctx · ~{item.approximateMemoryMB} MB RAM · {item.license}
+                    <span className="block truncate text-caption-1-regular text-text-secondary">
+                      {FRIENDLY_TAGS[key].shortName} · {item.contextTokens.toLocaleString()} ctx · ~{item.approximateMemoryMB} MB RAM · {item.license} · {item.capabilities.join(' · ')}
+                    </span>
+                    <span
+                      id={`model-hw-${key}`}
+                      className={cx(
+                        'block truncate text-caption-2-medium',
+                        assessment.status === 'recommended' && 'text-emerald-500',
+                        assessment.status === 'not-recommended' && 'text-amber-500',
+                        (assessment.status === 'compatible' || assessment.status === 'tight') && 'text-text-secondary'
+                      )}
+                      title={`${item.sourceLabel} — ${assessment.label} — ${assessment.estimatedPerformance}`}
+                    >
+                      {assessment.label} — {assessment.estimatedPerformance}
+                    </span>
                   </span>
-                  <span className="text-caption-2-regular text-text-tertiary">
-                    {item.capabilities.join(' · ')} · {item.sourceLabel}
-                  </span>
-                  <span
-                    id={`model-hw-${key}`}
-                    className={cx(
-                      'text-caption-2-medium',
-                      assessment.status === 'recommended' && 'text-emerald-500',
-                      assessment.status === 'not-recommended' && 'text-amber-500',
-                      (assessment.status === 'compatible' || assessment.status === 'tight') && 'text-text-secondary'
-                    )}
-                  >
-                    {assessment.label} — {assessment.estimatedPerformance}
+                  <span className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="text-caption-2-semibold text-text-tertiary">{item.approxDownloadLabel}</span>
+                    {selected && <RiCheckLine className="size-4 text-accent-500" />}
                   </span>
                 </button>
               );

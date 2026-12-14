@@ -628,9 +628,9 @@ export default function SemanticSearchView({
         </AccordionItem>
       </Accordion>
 
-      {/* Main Search Workspace (Single flat layer aligned edge-to-edge) */}
-      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      {/* Main Search Workspace — card chrome matching Chat/Docs system */}
+      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card sm:rounded-3xl sm:p-6">
+        <div className="-mx-4 -mt-4 mb-4 flex flex-wrap items-start justify-between gap-3 rounded-t-2xl border-b border-separator-border bg-background-secondary-default px-4 py-3 sm:-mx-6 sm:-mt-6 sm:rounded-t-3xl sm:px-6">
           <div>
             <h2 className="text-title-2-semibold text-text-primary">Smart Semantic Product Search</h2>
             <p className="mt-0.5 text-body-regular text-text-secondary">

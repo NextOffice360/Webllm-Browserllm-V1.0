@@ -454,3 +454,22 @@ For Ollama/LM Studio on PC: Settings → Model Context Window = **8192 or 16384*
 - Browser E2E: GPU line "GPU Render · CPU Inference"; Enter-send reply 180 + composer cleared; SysMon RAM live-updating; Docs header/Source Library render (0 online links correctly shown — no URL-bearing records exist yet in this profile).
 - Limitations: WebGPU adapter absent in ZCode Chromium (Chrome 152/Electron) so GPU inference could not be exercised here — runtimeReady path will engage in Chrome 158 if its adapter+device init succeed; local-model tok/s on this PC remains CPU-bound (GeForce 210 has no compute support for WebLLM shaders); endpoint TTFB ~3.8s is upstream latency.
 
+
+---
+
+## [2026-12-14 Crashed Model Cards + Enter Silent-Download Fix (User-Picked Element Evidence)]
+
+### Verbatim User Input (summary)
+> these blocks are still crashed css, you did not fixed them, also default ENTER send function not working, screens still not updated UI/features/alignments; find RAW log; Smart Search + Docs & OCR; you did not switch related content into relevant components nor create new components using BoardUI MCP (boardui.com/template, /components); still hallucinating, incomplete tasks/todos, missing requirements. [Element evidence: model button 175x284px inside 357px radiogroup in 440px sheet; composer button "Balanced".]
+
+### Root Causes (proven live, not guessed)
+1. **Crashed model cards:** Studio Controls sheet rendered `grid-cols-1 sm:grid-cols-2` inside the 440px `BottomSheet` → at desktop ≥640px breakpoint each card was ~175px wide and 284px tall (user-picked rect 874,295,175x284). FIX (`ChatStudio.tsx` builtin accordion): single-column full-width list rows (357px), metadata compacted to 2 lines with truncate + title tooltips. Verified live: rows now 357px wide, 104–138px tall. Settings-sheet 2-col grid (wider panel) intentionally untouched; composer "Choose AI Model" sheet already used single-column rows.
+2. **ENTER "not working" (normal messages):** live repro showed Enter DID submit (user bubble + Execution Trace 2/3) but silently started downloading the 368MB Q4 model at 0.1 MB/s (~103 min ETA), disabling the composer — indistinguishable from "Enter does nothing". Only the math fast-path had been verified before. FIX (`ChatStudio.tsx` handleSend): uncached built-in models no longer auto-download on send; Enter now keeps the text and shows an explicit "not downloaded yet — tap Download & Load" error. Cached/Live-API/Dolphin/GGUF paths unchanged. LIVE-VERIFIED: text kept, prompt shown, no download, composer enabled.
+3. **Smart Search / Docs alignment:** RAW log requirements re-read (instant hybrid search, Urdu transliteration, collapsed KPIs, 3-dots, mobile height). Live audit: Search runs (chip search returns matches), Docs renders, zero horizontal-overflow elements at 1280px and 390px. Applied matching card chrome: Search section `shadow-card sm:rounded-3xl` + tinted header band (same pattern as Docs header fix in previous commit). No features removed.
+4. **BoardUI reference:** boardui.com fetch failed in this environment; worked from the installed BoardUI primitives/tokens already in-repo (actual design system) instead of inventing patterns.
+
+### Verification (actual observed output)
+- `pnpm exec tsc -b` exit 0; `pnpm test` pass (tail: fail 0); `pnpm run build` exit 0, dist + PHP deploy regenerated.
+- Browser: sheet rows 357x104–138; Enter repro before (silent 368MB download @0.1MB/s) vs after (prompt shown, text kept, no download); mobile 390px + desktop 1280px overflowEls=0, docScrollW == viewport.
+- Limitation: full visual pixel comparison vs user's BoardUI screenshots still needs user-side review after unlock; geometry numbers above are measured, not estimated.
+
