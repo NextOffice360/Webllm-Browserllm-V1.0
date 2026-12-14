@@ -346,8 +346,10 @@ export default function SettingsHubView({
                 className="rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-2 text-body-2-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring"
               >
                 <option value="eng+urd">English + Urdu (Recommended Bilingual OCR)</option>
+                <option value="eng+urd+ara">English + Urdu + Arabic (Multilingual OCR)</option>
                 <option value="eng">English Only (Fastest OCR)</option>
                 <option value="urd">Urdu Only (اردو دستاویزات)</option>
+                <option value="ara">Arabic Only (العربية)</option>
               </select>
             </label>
           </section>
@@ -634,7 +636,7 @@ export default function SettingsHubView({
                   size="sm"
                   description={
                     vault
-                      ? `${vault.storage.usageMB.toLocaleString()} MB used of ${vault.storage.quotaMB.toLocaleString()} MB (${vault.cachedWebLLMKeys.length} WebGPU, ${vault.cachedOnnxKeys.length} CPU, ${vault.cachedGgufUrls.length} GGUF cached, ${vault.partialCount} partial)`
+                      ? `${vault.storage.usageMB.toLocaleString()} MB used of ${vault.storage.quotaMB.toLocaleString()} MB (${vault.cachedWebLLMKeys.length} WebGPU, ${vault.cachedOnnxKeys.length} CPU, ${vault.cachedGgufUrls.length} GGUF, OPFS ${vault.opfsSupported ? `${vault.opfsEntries.length} items` : 'N/A'}, ${vault.partialCount} partial)`
                       : 'Scanning local browser caches...'
                   }
                 />

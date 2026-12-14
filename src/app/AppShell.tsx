@@ -3,11 +3,14 @@ import {
   RiAddLine,
   RiBookOpenLine,
   RiChat3Line,
+  RiCommandLine,
+  RiCpuLine,
   RiDeleteBinLine,
   RiKey2Line,
   RiLock2Line,
   RiLogoutBoxRLine,
   RiMenuLine,
+  RiNotification3Line,
   RiPushpinLine,
   RiRobot2Line,
   RiSearchLine,
@@ -18,6 +21,16 @@ import {
   RiUser3Line,
 } from '@remixicon/react';
 import { AppSettingsProvider } from '@/app/AppSettingsContext';
+import { GlobalCommandPalette } from '@/components/application/enterprise/GlobalCommandPalette';
+import { StageBenchmarkBars } from '@/components/application/enterprise/StageBenchmarkBars';
+import {
+  NotificationCenter,
+  type NotificationCenterItem,
+} from '@/components/application/notification-center/notification-center';
+import { Chip } from '@/components/base/badges/chip';
+import { Drawer, DrawerBody, DrawerHeader } from '@/components/base/drawer/drawer';
+import { Kbd } from '@/components/base/kbd/kbd';
+import { DirectionProvider as BoardUiDirectionProvider } from '@/components/foundations/direction/direction';
 import { AuthScreen, lockCurrentSession, LockScreenOverlay } from '@/features/auth/AuthGate';
 import ChatStudio from '@/features/chat/ChatStudio';
 import KnowledgeBaseView from '@/features/knowledge/KnowledgeBaseView';
@@ -99,6 +112,68 @@ function WorkspaceContent() {
     backend: ActiveEngineBackend | null;
     label: string;
   }>({ ready: false, backend: null, label: 'Idle' });
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [runtimeDrawerOpen, setRuntimeDrawerOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationCenterItem[]>(() => [
+    {
+      id: 'boot-ready',
+      category: 'system',
+      group: 'Session',
+      title: 'LocalMind Studio Initialized',
+      description: 'Offline IndexedDB vault, Intent Router & Service Worker active.',
+      timestamp: 'Now',
+      status: 'information',
+      unread: false,
+    },
+  ]);
+
+  useEffect(() => {
+    const syncVv = () => {
+      const h = window.visualViewport?.height ?? window.innerHeight;
+      document.documentElement.style.setProperty('--visual-viewport-height', `${Math.round(h)}px`);
+    };
+    syncVv();
+    window.visualViewport?.addEventListener('resize', syncVv);
+    window.addEventListener('resize', syncVv);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', syncVv);
+      window.removeEventListener('resize', syncVv);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    const onNotify = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<NotificationCenterItem>>).detail;
+      const title = detail?.title;
+      if (!title) return;
+      setNotifications((prev) => [
+        {
+          id: `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          category: detail.category ?? 'activity',
+          group: detail.group ?? 'Today',
+          title,
+          description: detail.description ?? '',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          status: detail.status ?? 'information',
+          unread: true,
+        },
+        ...prev.slice(0, 24),
+      ]);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('localmind:notify', onNotify);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('localmind:notify', onNotify);
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('browser_ai_active_section', section);
@@ -535,9 +610,108 @@ function WorkspaceContent() {
     </div>
   );
 
+  const unreadNotificationsCount = notifications.filter((n) => n.unread).length;
+
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background-full p-2 sm:p-3 lg:flex-row lg:gap-3">
       <LockScreenOverlay session={session} onSessionChange={(s) => setSession(s)} />
+
+      <GlobalCommandPalette
+        isOpen={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        threads={threads}
+        showInstallApp={showInstallPill}
+        onNavigate={(target) => {
+          setSection(target);
+          setMobileMenuOpen(false);
+        }}
+        onSelectThread={(tid) => {
+          setActiveThreadId(tid);
+          setSection('chat');
+          setMobileMenuOpen(false);
+        }}
+        onNewChat={() => void handleNewChat()}
+        onToggleTheme={() => {
+          const root = document.documentElement;
+          const nextDark = !root.classList.contains('dark');
+          root.classList.toggle('dark', nextDark);
+          localStorage.setItem('theme', nextDark ? 'dark' : 'light');
+        }}
+        onOpenRuntimeDrawer={() => setRuntimeDrawerOpen(true)}
+        onInstallApp={() => void handleInstallApp()}
+      />
+
+      <Drawer
+        isOpen={runtimeDrawerOpen}
+        onOpenChange={(open) => {
+          setRuntimeDrawerOpen(open);
+          if (open) {
+            setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+          }
+        }}
+        placement="end"
+        size="md"
+      >
+        {() => (
+          <>
+            <DrawerHeader title="Activity, Telemetry & Alerts" />
+            <DrawerBody className="space-y-4">
+              <StageBenchmarkBars
+                title="Runtime Hardware Profile"
+                subtitle={
+                  capabilities?.webgpuAvailable
+                    ? capabilities.gpuDescription
+                    : 'CPU / Live Cloud / Hybrid Execution'
+                }
+                stages={[
+                  {
+                    id: 'threads',
+                    label: capabilities?.crossOriginIsolated
+                      ? 'CPU Multi-Thread WASM'
+                      : 'Single-Thread WASM',
+                    valueLabel: `${capabilities?.recommendedCpuThreads ?? 1} threads`,
+                    ratio: capabilities?.crossOriginIsolated ? 0.85 : 0.35,
+                    tone: capabilities?.crossOriginIsolated ? 'lime' : 'yellow',
+                  },
+                  {
+                    id: 'gpu',
+                    label: 'WebGPU Acceleration',
+                    valueLabel: capabilities?.webgpuAvailable
+                      ? capabilities.shaderF16
+                        ? 'FP16 Ready'
+                        : 'F32 Ready'
+                      : 'Unavailable',
+                    ratio: capabilities?.webgpuAvailable ? 0.92 : 0.15,
+                    tone: capabilities?.webgpuAvailable ? 'accent' : 'yellow',
+                  },
+                  {
+                    id: 'heap',
+                    label: 'Browser JS Tab Heap',
+                    valueLabel:
+                      heapStats.usedMB !== null
+                        ? `${heapStats.usedMB} / ${heapStats.limitMB} MB`
+                        : 'Active',
+                    ratio:
+                      heapStats.usedMB && heapStats.limitMB
+                        ? Math.min(1, heapStats.usedMB / heapStats.limitMB)
+                        : 0.25,
+                    tone: 'purple',
+                  },
+                ]}
+              />
+
+              <NotificationCenter
+                notifications={notifications}
+                onAction={(id, actionId) => {
+                  if (actionId === 'dismiss') {
+                    setNotifications((prev) => prev.filter((n) => n.id !== id));
+                  }
+                }}
+              />
+            </DrawerBody>
+          </>
+        )}
+      </Drawer>
 
       {/* Desktop Floating Sidebar (hidden automatically in compact ?embed=1 widget mode unless lg) */}
       {!pluginRuntime.isEmbedded && (
@@ -572,6 +746,38 @@ function WorkspaceContent() {
         {...mainSwipeHandlers}
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden"
       >
+        {/* Desktop Enterprise Utility Strip */}
+        <div className="hidden shrink-0 items-center justify-between gap-3 rounded-2xl border border-border-button-default bg-background-primary-default px-3.5 py-2 shadow-xs lg:flex">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="inline-flex min-w-[240px] items-center justify-between gap-3 rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-caption-1-medium text-text-secondary transition hover:border-accent-500/50 hover:text-text-primary"
+          >
+            <span className="inline-flex items-center gap-2">
+              <RiCommandLine className="size-3.5 text-accent-500" />
+              <span>Quick command, search chats, switch tab...</span>
+            </span>
+            <Kbd>Ctrl K</Kbd>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <Chip variant="caption" color={engineBadge.ready ? 'lime' : 'soft'}>
+              {engineBadge.ready ? `${engineBadge.label} Ready` : engineBadge.label}
+            </Chip>
+            <button
+              type="button"
+              onClick={() => setRuntimeDrawerOpen(true)}
+              className="relative inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-secondary hover:text-text-primary"
+            >
+              <RiCpuLine className="size-3.5 text-accent-500" />
+              <span>Telemetry &amp; Inbox</span>
+              {unreadNotificationsCount > 0 && (
+                <span className="size-2 rounded-full bg-accent-500" />
+              )}
+            </button>
+          </div>
+        </div>
+
         {/* Mobile Native PWA Top Header */}
         <header className="flex min-h-[48px] shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-2.5 py-1.5 shadow-card lg:hidden">
           <button
@@ -605,11 +811,22 @@ function WorkspaceContent() {
             )}
             <button
               type="button"
-              onClick={handleLock}
-              aria-label="Lock workspace"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Command palette"
               className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
             >
-              <RiLock2Line className="size-4" />
+              <RiSearchLine className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setRuntimeDrawerOpen(true)}
+              aria-label="Activity & telemetry drawer"
+              className="relative inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
+            >
+              <RiNotification3Line className="size-4" />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute top-1.5 end-1.5 size-2 rounded-full bg-accent-500" />
+              )}
             </button>
             <ThemeToggle />
           </div>
@@ -710,11 +927,13 @@ function WorkspaceContent() {
 
 export default function AppShell() {
   return (
-    <DirectionProvider locale="en">
-      <AppSettingsProvider>
-        <WorkspaceContent />
-        <Toaster position="bottom-end" />
-      </AppSettingsProvider>
-    </DirectionProvider>
+    <BoardUiDirectionProvider locale="en">
+      <DirectionProvider locale="en">
+        <AppSettingsProvider>
+          <WorkspaceContent />
+          <Toaster position="bottom-end" />
+        </AppSettingsProvider>
+      </DirectionProvider>
+    </BoardUiDirectionProvider>
   );
 }

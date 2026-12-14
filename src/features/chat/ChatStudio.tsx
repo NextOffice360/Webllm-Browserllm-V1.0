@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CreateWebWorkerMLCEngine,
   deleteModelAllInfoInCache,
@@ -101,6 +101,11 @@ import {
   tryNativeBrowserTranslate,
   VOICE_LANGUAGES,
 } from '@/services/media/voice';
+import { computeContextBudget } from '@/core/runtime/contextBudget';
+import { routeDeterministicIntent } from '@/core/runtime/intentRouter';
+import type { ExecutionTaskStep } from '@/core/schemas';
+import { ContextBudgetCard } from '@/components/application/enterprise/ContextBudgetCard';
+import { ExecutionTimeline } from '@/components/application/enterprise/ExecutionTimeline';
 import { cx } from '@/utils/cx';
 import { AgentThinking, type AgentThinkingVariant } from '@/shared/ui/agent-thinking';
 import { AlertBanner } from '@/shared/ui/AlertBanner';
@@ -247,6 +252,7 @@ export default function ChatStudio({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loadProgress, setLoadProgress] = useState<ProgressSnapshot | null>(null);
   const [runtimeStats, setRuntimeStats] = useState('');
+  const [executionSteps, setExecutionSteps] = useState<ExecutionTaskStep[]>([]);
   const [isLoadingModel, setIsLoadingModel] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isReady, setIsReady] = useState(false);
@@ -534,6 +540,16 @@ export default function ChatStudio({
     toast.success('Model unloaded from memory', {
       description: 'Worker WASM/GPU allocations and file references have been released.',
     });
+    window.dispatchEvent(
+      new CustomEvent('localmind:notify', {
+        detail: {
+          category: 'system',
+          status: 'neutral',
+          title: 'Model Unloaded from RAM/VRAM',
+          description: 'Active worker pipelines terminated and heavy file blobs freed.',
+        },
+      })
+    );
   }, [teardownEngines]);
 
   const handleCancelLoading = useCallback(async () => {
@@ -1242,7 +1258,92 @@ export default function ChatStudio({
     const targetThreadId = activeThreadIdRef.current;
     const previousHistory = messages;
 
+    // Step 1: Deterministic Fast-Path Intent Router (<15ms zero-LLM resolution)
+    const stepBaseAt = performance.now();
+    setExecutionSteps([
+      { id: 'intent', label: 'Intent Router', status: 'running', detail: 'Checking fast-path rules' },
+    ]);
+    const intentDecision = await routeDeterministicIntent(userText, {
+      listKnowledgeDocs: async () =>
+        kbDocs.map((d) => ({ title: d.title, fileType: d.fileType, chunkCount: d.chunkCount })),
+      searchCatalogProducts: async (q) => {
+        const all = await db.products.toArray();
+        const kw = q.toLowerCase();
+        if (kw.includes('low stock')) {
+          return all.filter((p) => p.stock <= 10);
+        }
+        return all.filter((p) =>
+          `${p.sku} ${p.name} ${p.category} ${p.description}`.toLowerCase().includes(kw)
+        );
+      },
+    });
+
+    if (intentDecision.handled && intentDecision.reply) {
+      const fastMsgs: ChatMessage[] = [
+        ...previousHistory,
+        { role: 'user', content: userText },
+        { role: 'assistant', content: intentDecision.reply },
+      ];
+      setMessages(fastMsgs);
+      await persistMessages(targetThreadId, fastMsgs);
+      setExecutionSteps([
+        {
+          id: 'intent',
+          label: intentDecision.summaryLabel || 'Fast-Path Resolved',
+          status: 'done',
+          detail: 'Bypassed heavy LLM inference cleanly',
+          durationMs: intentDecision.latencyMs,
+        },
+      ]);
+      setRuntimeStats(
+        `${intentDecision.summaryLabel ?? 'Fast-Path'} · ${intentDecision.latencyMs} ms (0 LLM tokens)`
+      );
+      window.dispatchEvent(
+        new CustomEvent('localmind:notify', {
+          detail: {
+            category: 'activity',
+            status: 'success',
+            title: intentDecision.summaryLabel ?? 'Instant Route Answered',
+            description: `Resolved "${userText.slice(0, 42)}" in ${intentDecision.latencyMs} ms without waking GPU/CPU models.`,
+          },
+        })
+      );
+      return;
+    }
+
+    setExecutionSteps([
+      {
+        id: 'intent',
+        label: 'Intent Router',
+        status: 'done',
+        detail: 'Requires LLM generation',
+        durationMs: Math.round(performance.now() - stepBaseAt),
+      },
+      { id: 'rag', label: 'Knowledge & ERP Grounding', status: 'running' },
+    ]);
+
     const kbResult = await findRelevantKbPassages(userText, selectedSources);
+    setExecutionSteps((prev) => [
+      prev[0],
+      {
+        id: 'rag',
+        label: 'Knowledge & ERP Grounding',
+        status: 'done',
+        detail:
+          kbResult.citations.length > 0
+            ? `${kbResult.citations.length} source(s) matched`
+            : 'No KB chunks required',
+        durationMs: Math.round(performance.now() - stepBaseAt),
+      },
+      {
+        id: 'infer',
+        label:
+          modelMode === 'local-server'
+            ? `Streaming Live API (${settings.localServer.modelName})`
+            : `Running ${compactModelName}`,
+        status: 'running',
+      },
+    ]);
     const attachedContext =
       attachedFiles.length > 0
         ? attachedFiles
@@ -1359,6 +1460,17 @@ export default function ChatStudio({
         ];
         setMessages(finalMsgs);
         await persistMessages(targetThreadId, finalMsgs);
+        setExecutionSteps((prev) =>
+          prev.map((s) =>
+            s.id === 'infer'
+              ? {
+                  ...s,
+                  status: 'done',
+                  durationMs: streamStats?.totalMs ?? Math.round(performance.now() - startedAt),
+                }
+              : s
+          )
+        );
         const sec = Math.max((performance.now() - startedAt) / 1000, 0.01);
         setRuntimeStats(
           streamStats
@@ -1631,6 +1743,31 @@ export default function ChatStudio({
             ? FRIENDLY_TAGS[activePresetSpec.key].shortName
             : 'Fast & Light';
 
+  const contextBudget = useMemo(
+    () =>
+      computeContextBudget({
+        systemText: 'LocalMind enterprise system prompt',
+        pinnedSourcesText: selectedSources.map((d) => d.title).join(' '),
+        ragText: ragContext ?? '',
+        attachmentsText: attachedFiles.map((f) => f.text.slice(0, 3500)).join('\n'),
+        historyText: messages.map((m) => m.content).join('\n'),
+        currentPromptText: prompt,
+        reservedOutputTokens: RESPONSE_LENGTH_TOKENS[settings.responseLength],
+        maxContextTokens:
+          modelMode === 'local-server' ? 16384 : settings.cpuContextSize,
+      }),
+    [
+      attachedFiles,
+      messages,
+      modelMode,
+      prompt,
+      ragContext,
+      selectedSources,
+      settings.cpuContextSize,
+      settings.responseLength,
+    ]
+  );
+
   const compactModelBadge = isReady
     ? activeBackend === 'local-server'
       ? 'Live API Ready'
@@ -1747,6 +1884,15 @@ export default function ChatStudio({
               </button>
             </>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowControlsSheet(true)}
+            title="Context window token budget"
+            className="hidden rounded-xl border border-border-button-default bg-background-secondary-default px-2 py-1 text-caption-2-semibold text-text-secondary hover:text-text-primary sm:inline-flex"
+          >
+            Ctx {contextBudget.usedPercent}%
+          </button>
 
           <button
             type="button"
@@ -2112,7 +2258,7 @@ export default function ChatStudio({
         )}
 
         {!isLoadingModel && isGenerating && (
-          <div className="flex items-center justify-between gap-2 px-2">
+          <div className="space-y-1.5 px-1">
             <AgentThinking
               variant={thinkingVariant}
               label={
@@ -2122,6 +2268,9 @@ export default function ChatStudio({
               }
               tone="primary"
             />
+            {executionSteps.length > 0 && (
+              <ExecutionTimeline title="Execution Trace" steps={executionSteps} />
+            )}
           </div>
         )}
 
@@ -2987,7 +3136,9 @@ export default function ChatStudio({
           </section>
         )}
 
-        {/* 5. Engine & Behavior */}
+        {/* 5. Context Window Allocation & Engine Tuning */}
+        <ContextBudgetCard snapshot={contextBudget} runtimeLabel={compactModelName} />
+
         <section className="space-y-3 rounded-2xl border border-border-button-default bg-background-secondary-default p-3.5">
           <h3 className="text-caption-1-semibold uppercase tracking-wide text-text-secondary">
             Engine &amp; Knowledge Grounding
