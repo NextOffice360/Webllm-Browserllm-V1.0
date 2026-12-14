@@ -104,6 +104,11 @@ export default function KnowledgeBaseView({
     }
   });
 
+  const [showUrlForm, setShowUrlForm] = useState(false);
+  const [urlTitle, setUrlTitle] = useState('');
+  const [urlValue, setUrlValue] = useState('');
+  const [isFetchingUrl, setIsFetchingUrl] = useState(false);
+
   const [isDragging, setIsDragging] = useState(false);
   const [status, setStatus] = useState('');
   const [progress, setProgress] = useState<ProgressSnapshot | null>(null);
@@ -373,6 +378,58 @@ export default function KnowledgeBaseView({
     if (modelReady) {
       setIsBusy(true);
       await indexMissingChunks();
+    }
+  };
+
+  const handleAddFromUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = urlValue.trim();
+    if (!raw || isFetchingUrl) return;
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+      if (!/^https?:$/.test(parsed.protocol)) throw new Error('Only http/https URLs are supported.');
+    } catch {
+      setStatus('Enter a valid http(s) URL, e.g. https://example.com/policy');
+      toast.error('Invalid URL');
+      return;
+    }
+    setIsFetchingUrl(true);
+    try {
+      const res = await fetch(parsed.toString(), {
+        signal: AbortSignal.timeout(20000),
+        headers: { Accept: 'text/html,text/plain,text/markdown;q=0.9,*/*;q=0.5' },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const extracted = (doc.body?.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120000);
+      if (!extracted) throw new Error('No readable text found at that URL (the page may block bots/CORS).');
+      const title =
+        urlTitle.trim() ||
+        doc.title.trim() ||
+        parsed.pathname.split('/').filter(Boolean).pop() ||
+        parsed.hostname;
+      const parsedChunks = chunkText(extracted);
+      await addKnowledgeDocument(title, 'URL', extracted.length, parsedChunks, parsed.toString());
+      setUrlTitle('');
+      setUrlValue('');
+      setShowUrlForm(false);
+      await refreshLibrary();
+      setStatus(`Added "${title}" (${parsedChunks.length} chunk(s)) with an online source link.`);
+      if (modelReady) {
+        setIsBusy(true);
+        await indexMissingChunks();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Could not add from URL: ${msg}. If the site blocks CORS, download the file and use Upload instead.`);
+      toast.error('Add from URL failed', { description: msg });
+    } finally {
+      setIsFetchingUrl(false);
     }
   };
 
@@ -736,11 +793,50 @@ export default function KnowledgeBaseView({
             </button>
             <button
               type="button"
-              onClick={() => setShowNoteForm((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
+              aria-pressed={showNoteForm}
+              onClick={() => {
+                setShowNoteForm((v) => !v);
+                setShowUrlForm(false);
+              }}
+              className={
+                showNoteForm
+                  ? 'inline-flex items-center gap-1 rounded-xl border border-accent-500/50 bg-accent-500/15 px-2.5 py-1.5 text-caption-1-semibold text-text-primary shadow-xs'
+                  : 'inline-flex items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover'
+              }
             >
               <RiAddLine className="size-3.5" />
               <span className="hidden sm:inline">Note</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={showUrlForm}
+              onClick={() => {
+                setShowUrlForm((v) => !v);
+                setShowNoteForm(false);
+              }}
+              className={
+                showUrlForm
+                  ? 'inline-flex items-center gap-1 rounded-xl border border-accent-500/50 bg-accent-500/15 px-2.5 py-1.5 text-caption-1-semibold text-text-primary shadow-xs'
+                  : 'inline-flex items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover'
+              }
+            >
+              <Globe className="size-3.5 text-accent-500" />
+              <span className="hidden sm:inline">Add URL</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => importJsonRef.current?.click()}
+              className="hidden items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover lg:inline-flex"
+            >
+              Import KB
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportJson()}
+              disabled={docs.length === 0}
+              className="hidden items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover disabled:opacity-50 lg:inline-flex"
+            >
+              Export KB
             </button>
             <Dropdown>
               <DropdownTrigger
@@ -789,6 +885,50 @@ export default function KnowledgeBaseView({
             </Dropdown>
           </div>
         </div>
+
+        {/* Add-from-URL Form (creates a record WITH a real online source link) */}
+        {showUrlForm && (
+          <form
+            onSubmit={(e) => void handleAddFromUrl(e)}
+            className="mt-3.5 flex flex-col gap-3 rounded-2xl border border-separator-border bg-background-secondary-default p-4"
+          >
+            <input
+              value={urlTitle}
+              onChange={(e) => setUrlTitle(e.target.value)}
+              placeholder="Title (optional — uses page title when blank)"
+              className="rounded-xl border border-border-button-default bg-background-primary-default px-3 py-2 text-body-2-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring"
+            />
+            <input
+              required
+              type="url"
+              inputMode="url"
+              value={urlValue}
+              onChange={(e) => setUrlValue(e.target.value)}
+              placeholder="https://example.com/policy-or-article"
+              className="rounded-xl border border-border-button-default bg-background-primary-default px-3 py-2 text-body-2-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={isFetchingUrl || !urlValue.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2 text-caption-1-semibold text-text-white shadow-nav-selected disabled:opacity-50"
+              >
+                <Globe className="size-3.5" />
+                {isFetchingUrl ? 'Fetching…' : 'Fetch & Save with Link'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUrlForm(false)}
+                className="rounded-xl border border-border-button-default bg-background-primary-default px-3 py-2 text-caption-1-medium text-text-secondary"
+              >
+                Cancel
+              </button>
+              <span className="text-caption-2-regular text-text-tertiary">
+                Pages that block CORS/bots need Upload instead — the link is always the real source URL.
+              </span>
+            </div>
+          </form>
+        )}
 
         {/* Paste Text Note Form */}
         {showNoteForm && (

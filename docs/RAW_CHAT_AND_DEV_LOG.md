@@ -69,6 +69,9 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
 > 52 ms
 > Streaming Live API (kilocode)
 
+
+## BOTTOM TO TOPAND TOP TO DOWN ICON MISSING
+
 ### Root Causes & Implemented Fixes
 1. **Installed Mobile PWA Blank Shell / Missing Screens (`src/app/AppShell.tsx`, `public/manifest.webmanifest`, `public/sw.js`):**
    - `activeThreadId` initialized as `''`, leaving `ChatStudio` blank when IndexedDB startup stalled or failed on standalone mobile launch; initialized default to `'localmind-default'` with `try/catch` fallback.
@@ -496,4 +499,28 @@ For Ollama/LM Studio on PC: Settings → Model Context Window = **8192 or 16384*
 ### Remaining limitations
 - Downloads still depend on the CDN honoring HTTP Range + CORS; servers ignoring Range fall back to plain fetch (documented behaviour, unchanged).
 - Browser-managed caches cannot be shown as a single OS folder path — the panel now explains exactly where each store lives in DevTools terms instead of inventing a path.
+
+
+---
+
+## [2026-12-14 Search/Docs Visibility, Enter IME Robustness, Build-Warning Fixes]
+
+### Verbatim User Input (summary)
+> still missing features as described in raw chat, to include in smart search, docs & ocr. In chat input ENTER send not working, user needs to press send button, debug and fix. Build log issues (chunk >500kB warning + INEFFECTIVE_DYNAMIC_IMPORT modelVault). [Prior turn] many requirements not visible in UI; live cloud ping fails; downloads fail midway; where are downloaded files stored? Active states missing.
+
+### Live Audit Evidence (this pass)
+- Smart Search desktop: heading/input/quick chips/voice/Add Product present, but Import CSV/Excel/JSON + Export Catalog CSV existed ONLY inside the 3-dots menu (invisible in snapshot until opened).
+- Docs desktop: Upload/Scan OCR/Note visible; Import/Export KB only in 3-dots menu; search input disabled at 0 docs (correct guard); NO way to create an online-linked record (sourceUrl existed but no UI path set it).
+- Enter repro (normal message): trusted Enter produced NO submit/no alert/no download in several attempts; synthetic Enter DID trigger handler → fault isolated to trusted-event guard path. Root cause: guard trusted `e.nativeEvent.isComposing` which some IME stacks leave stuck true. FIX (`ChatStudio.tsx`): explicit onCompositionStart/End tracking (`isComposingRef`) is now authoritative; busy state explains itself instead of fake "Loading…" status. Clean-room verified: alerts=0 before, prompt appears after one Enter, text kept, no silent download.
+- Build log: INEFFECTIVE_DYNAMIC_IMPORT from cycle modelVault→resumableFetch (static) + resumableFetch→modelVault (dynamic ×2). FIX: new leaf `src/services/ai/folderVault.ts` (folder helpers, depends only on database); modelVault re-exports for compatibility + restored getStorageHealthInfo (caught by tsc); resumableFetch uses static leaf imports. Chunk warning: lazy() split SemanticSearchView (26KB), KnowledgeBaseView (39KB), SettingsHubView (76KB) in AppShell Suspense+SectionErrorBoundary; main bundle remains large due to WebLLM/Transformers runtime (workers/wasm separate) — warning-limit NOT bumped to hide it.
+
+### Implemented
+- Search: visible Import CSV/Excel/JSON + Export Catalog CSV buttons beside Add Product (3-dots duplicates kept); Add Product shows pressed+tinted active state.
+- Docs: visible Import KB / Export KB buttons (lg+), Add URL button+form (fetch→readable text→chunkText→addKnowledgeDocument with real sourceUrl; CORS failures explain Upload fallback), Note/Add URL mutually exclusive with active tints. Existing Upload/Scan/Note/search/inspector/cite flows untouched.
+- Enter: composition-ref guard + honest busy feedback; Ctrl+Enter toggle from previous pass retained (default OFF).
+
+### Verification (actual observed output)
+- `pnpm exec tsc -b` exit 0; `pnpm test` 10/10 pass; `pnpm run build` exit 0 with NO INEFFECTIVE_DYNAMIC_IMPORT line and split section chunks listed; deploy packages regenerated.
+- Browser E2E: Enter final check → promptShown=true, noSilentDownload=true, text kept; Search actions [Add Product, Import CSV/Excel/JSON, Export Catalog CSV] visible; Docs actions [Upload, Scan OCR, Note, Add URL, Import KB, Export KB] visible.
+- Limitations: Add-from-URL depends on target CORS (explained in UI); main bundle size warning persists because ML runtimes ship in workers/wasm assets by design.
 

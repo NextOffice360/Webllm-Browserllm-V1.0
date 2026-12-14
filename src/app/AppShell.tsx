@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   RiAddLine,
   RiBookOpenLine,
@@ -30,15 +30,28 @@ import {
   type NotificationCenterItem,
 } from '@/components/application/notification-center/notification-center';
 import { Chip } from '@/components/base/badges/chip';
+import { Spinner } from '@/components/base/spinner/spinner';
 import { Drawer, DrawerBody, DrawerHeader } from '@/components/base/drawer/drawer';
 import { Kbd } from '@/components/base/kbd/kbd';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from '@/components/base/modal/modal';
 import { DirectionProvider as BoardUiDirectionProvider } from '@/components/foundations/direction/direction';
 import { AuthScreen, lockCurrentSession, LockScreenOverlay } from '@/features/auth/AuthGate';
 import ChatStudio from '@/features/chat/ChatStudio';
-import KnowledgeBaseView from '@/features/knowledge/KnowledgeBaseView';
-import SemanticSearchView from '@/features/search/SemanticSearchView';
-import SettingsHubView from '@/features/settings/SettingsHubView';
+// Lazy sections: Chat is the default landing (eager); Search/Docs/Settings
+// load on first visit so the initial bundle stays small. Each stays inside
+// its SectionErrorBoundary, which also catches chunk-load failures.
+const KnowledgeBaseView = lazy(() => import('@/features/knowledge/KnowledgeBaseView'));
+const SemanticSearchView = lazy(() => import('@/features/search/SemanticSearchView'));
+const SettingsHubView = lazy(() => import('@/features/settings/SettingsHubView'));
+
+function SectionLoadingFallback() {
+  return (
+    <div className="m-auto flex max-w-sm flex-col items-center gap-2 p-6 text-center">
+      <Spinner size="md" className="text-accent-500" />
+      <p className="text-caption-1-medium text-text-secondary">Loading section…</p>
+    </div>
+  );
+}
 import {
   detectDeviceCapabilities,
   readJSHeapStats,
@@ -1179,11 +1192,13 @@ function WorkspaceContent() {
             }
           >
             <SectionErrorBoundary sectionName="Smart Search">
-              <SemanticSearchView
-                preferWebGPU={capabilities?.webgpuAvailable ?? true}
-                onUseResultsInChat={(s) => void handleSendSearchToChat(s)}
-                onOpenSetupWizard={() => setSection('settings')}
-              />
+              <Suspense fallback={<SectionLoadingFallback />}>
+                <SemanticSearchView
+                  preferWebGPU={capabilities?.webgpuAvailable ?? true}
+                  onUseResultsInChat={(s) => void handleSendSearchToChat(s)}
+                  onOpenSetupWizard={() => setSection('settings')}
+                />
+              </Suspense>
             </SectionErrorBoundary>
           </div>
 
@@ -1195,11 +1210,13 @@ function WorkspaceContent() {
             }
           >
             <SectionErrorBoundary sectionName="Docs & OCR Studio">
-              <KnowledgeBaseView
-                preferWebGPU={capabilities?.webgpuAvailable ?? true}
-                onUseContextInChat={(s) => void handleSendSearchToChat(s)}
-                onKnowledgeUpdated={() => void refreshKnowledgeCount()}
-              />
+              <Suspense fallback={<SectionLoadingFallback />}>
+                <KnowledgeBaseView
+                  preferWebGPU={capabilities?.webgpuAvailable ?? true}
+                  onUseContextInChat={(s) => void handleSendSearchToChat(s)}
+                  onKnowledgeUpdated={() => void refreshKnowledgeCount()}
+                />
+              </Suspense>
             </SectionErrorBoundary>
           </div>
 
@@ -1211,13 +1228,15 @@ function WorkspaceContent() {
             }
           >
             <SectionErrorBoundary sectionName="Settings & Deploy Hub">
-              <SettingsHubView
-                capabilities={capabilities}
-                heapStats={heapStats}
-                onRefreshDiagnostics={() => void refreshDiagnostics()}
-                onSyncMariaDB={() => setSection('search')}
-                onOpenChat={() => setSection('chat')}
-              />
+              <Suspense fallback={<SectionLoadingFallback />}>
+                <SettingsHubView
+                  capabilities={capabilities}
+                  heapStats={heapStats}
+                  onRefreshDiagnostics={() => void refreshDiagnostics()}
+                  onSyncMariaDB={() => setSection('search')}
+                  onOpenChat={() => setSection('chat')}
+                />
+              </Suspense>
             </SectionErrorBoundary>
           </div>
         </main>

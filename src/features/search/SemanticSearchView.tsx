@@ -874,14 +874,36 @@ export default function SemanticSearchView({
             onChange={(e) => void handleImportCatalogFile(e)}
             className="hidden"
           />
-          <button
-            type="button"
-            onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
-          >
-            <RiAddLine className="size-4" />
-            {showAddForm ? 'Cancel' : 'Add Product'}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={showAddForm}
+              onClick={() => setShowAddForm((v) => !v)}
+              className={
+                showAddForm
+                  ? 'inline-flex items-center gap-1.5 rounded-xl border border-accent-500/50 bg-accent-500/15 px-3 py-1.5 text-caption-1-semibold text-text-primary shadow-xs'
+                  : 'inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover'
+              }
+            >
+              <RiAddLine className="size-4" />
+              {showAddForm ? 'Cancel' : 'Add Product'}
+            </button>
+            <button
+              type="button"
+              onClick={() => importFileRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
+            >
+              Import CSV / Excel / JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportCatalogCsv()}
+              disabled={products.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover disabled:opacity-50"
+            >
+              Export Catalog CSV
+            </button>
+          </div>
           {results.length > 0 && onUseResultsInChat && (
             <button
               type="button"

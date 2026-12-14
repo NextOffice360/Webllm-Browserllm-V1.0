@@ -299,6 +299,10 @@ export default function ChatStudio({
   const attachFileInputRef = useRef<HTMLInputElement | null>(null);
   const composerMenuRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // Track IME composition explicitly: some browsers/keyboards (notably a few
+  // Android IMEs and older WebViews) keep `nativeEvent.isComposing` stuck
+  // true after composition ends, which would swallow every Enter-to-send.
+  const isComposingRef = useRef(false);
 
   const loadedModeRef = useRef<string | null>(null);
   const loadedBackendRef = useRef<ActiveEngineBackend | null>(null);
@@ -2800,6 +2804,12 @@ export default function ChatStudio({
                 rows={1}
                 value={prompt}
                 onChange={(e) => handlePromptChange(e.target.value)}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  isComposingRef.current = false;
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape' && (mentionFilter !== null || showSourcePicker)) {
                     e.preventDefault();
@@ -2810,12 +2820,16 @@ export default function ChatStudio({
                   // Send keys (persisted setting):
                   // - default: Enter sends, Shift+Enter = newline
                   // - ctrlEnterToSend ON: Ctrl/Cmd+Enter sends, plain Enter = newline
-                  // Guard IME composition so Urdu/English mobile keyboards
-                  // firing Enter mid-composition never submit early.
+                  // IME guard: our own composition tracking is authoritative.
+                  // `nativeEvent.isComposing` alone is NOT trusted — some IME
+                  // stacks leave it stuck true after composition ends, which
+                  // would silently swallow every Enter (the reported bug).
+                  // keyCode 229 only counts while tracked as composing.
+                  const composing = isComposingRef.current;
                   if (
                     e.key === 'Enter' &&
                     !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
+                    !composing &&
                     (settings.ctrlEnterToSend ? e.ctrlKey || e.metaKey : true)
                   ) {
                     e.preventDefault();
@@ -2825,8 +2839,9 @@ export default function ChatStudio({
                       setErrorMsg('Choose a .gguf file first, or pick a built-in / Live API model below.');
                       return;
                     }
-                    if (!isReady && modelMode !== 'local-server') {
-                      setStatus(`Loading ${compactModelName}… your message is kept in the box.`);
+                    if (isLoadingModel || isGenerating) {
+                      setStatus('Please wait for the current generation to finish — your message stays in the box.');
+                      return;
                     }
                     void handleSend();
                   }

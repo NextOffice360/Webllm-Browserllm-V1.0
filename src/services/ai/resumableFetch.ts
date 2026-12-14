@@ -1,5 +1,7 @@
 import { db, type DownloadMeta } from '@/services/db/database';
 import type { ProgressSnapshot } from './progress';
+// Leaf imports (no cycle): folderVault depends only on `database`.
+import { readFolderGgufFiles, saveBlobToLinkedFolder } from '@/services/ai/folderVault';
 
 export const RESUMABLE_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB per chunk
 const MIN_RESUMABLE_BYTES = 512 * 1024; // 512 KiB threshold
@@ -447,8 +449,7 @@ export async function loadRemoteGgufWithResume(
 ): Promise<File> {
   // Check linked local OS folder first if user connected a Model Vault directory
   try {
-    const { scanVaultInventory } = await import('./modelVault');
-    const vault = await scanVaultInventory();
+    const vault = await readFolderGgufFiles();
     const diskMatch = vault.folderFiles.find(
       (f) => f.name.toLowerCase() === fileName.toLowerCase()
     );
@@ -515,7 +516,6 @@ export async function loadRemoteGgufWithResume(
 
   // Also mirror to linked local OS folder so model persists outside browser storage
   try {
-    const { saveBlobToLinkedFolder } = await import('./modelVault');
     await saveBlobToLinkedFolder(fileName, blob);
   } catch {
     // Ignore optional disk mirror errors
