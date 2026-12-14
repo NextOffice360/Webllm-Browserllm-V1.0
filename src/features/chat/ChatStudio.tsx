@@ -339,11 +339,19 @@ export default function ChatStudio({
   useEffect(() => {
     if (!showComposerDropdown && !showSourcePicker && mentionFilter === null) return;
     const handlePointerDown = (e: MouseEvent) => {
-      if (composerMenuRef.current && !composerMenuRef.current.contains(e.target as Node)) {
-        setShowComposerDropdown(false);
-        setShowSourcePicker(false);
-        setMentionFilter(null);
-      }
+      const target = e.target as Node;
+      if (composerMenuRef.current?.contains(target)) return;
+      // The model/source sheets are fixed overlays rendered OUTSIDE
+      // composerMenuRef. Presses inside them must reach their buttons —
+      // closing on mousedown here killed the click before selection ran,
+      // which is why bottom-drawer picks appeared ignored.
+      const inSheet = (e.target as HTMLElement | null)?.closest?.(
+        '[data-composer-sheet="true"]'
+      );
+      if (inSheet) return;
+      setShowComposerDropdown(false);
+      setShowSourcePicker(false);
+      setMentionFilter(null);
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -1868,16 +1876,26 @@ export default function ChatStudio({
     ? status || 'Preparing local AI model'
     : 'Generating response locally';
 
+  // SINGLE SOURCE OF TRUTH for every model label (top bar, composer switcher,
+  // placeholder, sheets). When a GGUF/Dolphin file is the loaded backend, the
+  // loaded file name wins over the merely-selected preset — this was the bug
+  // where the top bar said "GGUF Ready" while the composer still showed the
+  // old preset. Dolphin loads set modelMode to the dolphin key via
+  // loadLocalGgufFiles(targetMode), local files keep 'local-gguf'.
+  const loadedGgufLabel =
+    activeBackend === 'wllama-gguf' ? (ggufLoadedName ?? null) : null;
   const compactModelName =
-    modelMode === 'local-gguf'
-      ? ggufLoadedName ?? 'Local .gguf'
-      : modelMode === 'local-server'
-        ? settings.localServer.modelName || 'Live API'
-        : activeDolphinSpec
-          ? activeDolphinSpec.shortLabel
-          : activePresetSpec
-            ? FRIENDLY_TAGS[activePresetSpec.key].shortName
-            : 'Fast & Light';
+    modelMode === 'local-server'
+      ? settings.localServer.modelName || 'Live API'
+      : loadedGgufLabel
+        ? loadedGgufLabel.replace(/\.gguf$/i, '')
+        : modelMode === 'local-gguf'
+          ? ggufLoadedName ?? 'Local .gguf'
+          : activeDolphinSpec
+            ? activeDolphinSpec.shortLabel
+            : activePresetSpec
+              ? FRIENDLY_TAGS[activePresetSpec.key].shortName
+              : 'Fast & Light';
 
   const contextBudget = useMemo(
     () =>
@@ -2206,8 +2224,11 @@ export default function ChatStudio({
         </div>
       )}
 
-      {/* Primary Chat Thread Surface (Flat single-layer workspace aligned edge-to-edge with sidebar) */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-background-primary-default px-0 py-4 sm:px-0">
+      {/* Primary Chat Thread Surface — rich BoardUI card chrome restored
+          (border + card shadow + comfortable padding; earlier flattening
+          made sections look plain/broken). Content still spans the full
+          width beside the left sidebar. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:rounded-3xl sm:p-5">
         {messages.length === 0 ? (
           <div className="relative m-auto flex max-w-2xl flex-col items-center gap-3.5 py-4 text-center">
             <div
@@ -2366,12 +2387,12 @@ export default function ChatStudio({
                   className={cx(
                     'group relative text-body-regular text-text-primary',
                     msg.role === 'user'
-                      ? 'max-w-[85%] rounded-2xl bg-accent-500/10 px-4 py-2.5 sm:max-w-[75%]'
-                      : 'min-w-0 flex-1 pt-0.5 px-1'
+                      ? 'max-w-[85%] rounded-2xl border border-accent-500/35 bg-accent-500/12 px-3.5 py-2.5 sm:max-w-[80%] sm:px-4 sm:py-3'
+                      : 'min-w-0 flex-1 rounded-2xl border border-separator-border bg-background-secondary-default px-3.5 py-3 sm:px-4 sm:py-3.5'
                   )}
                 >
                   {showLiveTrace && (
-                    <div className="mb-2.5 space-y-2">
+                    <div className="mb-2.5 space-y-2 border-b border-separator-border pb-2.5">
                       <AgentThinking
                         variant={thinkingVariant}
                         tone="accent"
@@ -2764,15 +2785,46 @@ export default function ChatStudio({
               />
 
               <div className="mt-1 flex items-center justify-between gap-1.5 border-t border-separator-border/60 pt-1.5">
-                {/* Left Cluster: Attachment actions + Model Switcher */}
+                {/* Left Cluster: Mobile unified attach menu + Desktop direct buttons + Model Switcher */}
                 <div className="flex min-w-0 items-center gap-1">
+                  <div className="sm:hidden">
+                    <Dropdown>
+                      <DropdownTrigger
+                        aria-label="Attach files, camera OCR, or knowledge sources"
+                        className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary hover:bg-background-secondary-hover"
+                      >
+                        <RiAttachment2 className="size-4" />
+                      </DropdownTrigger>
+                      <DropdownPopover aria-label="Attachments & Sources" placement="top start">
+                        <DropdownItem onSelect={() => attachFileInputRef.current?.click()}>
+                          <span>Attach PDF, Word, Excel, Image</span>
+                        </DropdownItem>
+                        <DropdownItem onSelect={() => cameraAttachRef.current?.click()}>
+                          <span>Camera Scan (Urdu / English OCR)</span>
+                        </DropdownItem>
+                        <DropdownItem
+                          onSelect={() => {
+                            setShowSourcePicker(true);
+                            setShowComposerDropdown(false);
+                            setMentionFilter(null);
+                          }}
+                        >
+                          <span>Pin Knowledge Sources (@ {selectedSources.length})</span>
+                        </DropdownItem>
+                        <DropdownItem onSelect={() => setUseKnowledgeBase((v) => !v)}>
+                          <span>Auto Knowledge Grounding: {useKnowledgeBase ? 'ON' : 'OFF'}</span>
+                        </DropdownItem>
+                      </DropdownPopover>
+                    </Dropdown>
+                  </div>
+
                   <button
                     type="button"
                     disabled={isLoadingModel || isGenerating}
                     onClick={() => attachFileInputRef.current?.click()}
                     title="Attach PDF, Word, Excel, Image OCR, CSV, Markdown, or code"
                     aria-label="Attach document or image for OCR"
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
+                    className="hidden size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40 sm:inline-flex"
                   >
                     <RiAttachment2 className="size-4" />
                   </button>
@@ -2783,7 +2835,7 @@ export default function ChatStudio({
                     onClick={() => cameraAttachRef.current?.click()}
                     title="Camera scan / Image OCR (English & Urdu)"
                     aria-label="Scan with camera for OCR"
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
+                    className="hidden size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40 sm:inline-flex"
                   >
                     <Camera className="size-4" />
                   </button>
@@ -2797,7 +2849,7 @@ export default function ChatStudio({
                     }}
                     title="Mention / Pin Knowledge Base document (@)"
                     className={cx(
-                      'inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-caption-2-semibold transition',
+                      'hidden h-8 items-center gap-1 rounded-xl border px-2 text-caption-2-semibold transition sm:inline-flex',
                       selectedSources.length > 0 || showSourcePicker
                         ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
                         : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
@@ -2890,6 +2942,12 @@ export default function ChatStudio({
             </form>
           </ComposerLoader>
         </div>
+
+        {(runtimeStats || status) && (
+          <div className="flex items-center justify-between gap-2 px-2 text-caption-2-regular text-text-secondary">
+            <span className="truncate">{runtimeStats || status}</span>
+          </div>
+        )}
       </div>
 
       {/* Dedicated Model Selection Bottom Sheet / Drawer (never shrunk or clipped, clear descriptions & Close X) */}

@@ -50,6 +50,7 @@ export function BottomSheet({
 
   return (
     <div
+      data-composer-sheet="true"
       className="fixed inset-0 z-50 flex items-end justify-center md:items-stretch md:justify-end"
       role="dialog"
       aria-modal="true"

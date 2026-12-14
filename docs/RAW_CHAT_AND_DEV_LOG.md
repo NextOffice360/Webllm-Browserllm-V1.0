@@ -396,3 +396,31 @@ For Ollama/LM Studio on PC: Settings → Model Context Window = **8192 or 16384*
 ### Remaining honest limitations
 - Larger/vision models beyond the verified browser catalog run via the preserved local `.gguf` (Wllama) or Ollama/LM Studio server paths — they are not claimed as one-click browser downloads until a verified runtime ID exists.
 - Native install prompt cannot be demonstrated inside the ZCode in-app browser (no `beforeinstallprompt`); verified instead via the state machine, prompt-consumption code path, SW-active + secure-origin checks, and documented Chrome/Edge behaviour.
+
+---
+
+## [2026-12-14 UI Restoration: Rich Card Chrome, Composer Drawer Dismissal Bug, Model Label Sync, Restored Mobile Menu + Status Line]
+
+### Verbatim User Input (summary)
+> what the hack is this you changed ui styling, many blocks/cards/sections get plain, styling changed, mismanaged UI, CSS broken. Also still not able to select/load items by clicking bottom menu and right side panel — top bar updates ("SmolLM2-135M-Instruct-IQ4_XS.gguf / GGUF Ready") but bottom input model selection does not. Browsing PHP deploy + main dev app. Still removing features instead of enhancing. Input textarea switch modal/drawer missing (present in previous versions) — get it back. Side panel CSS broken; follow PWA/responsive/native mobile/UX standards; BoardUI reference attached.
+
+### Root Causes Found & Fixes
+1. **Composer drawer selections killed by outside-press handler (`ChatStudio.tsx` + `bottom-sheet.tsx`):**
+   - Root cause: `useEffect` document `mousedown` handler closed `showComposerDropdown/showSourcePicker` for any press outside `composerMenuRef`. The `BottomSheet` overlay renders outside that ref, so the mousedown on a model row closed the sheet BEFORE the row's click fired — bottom/right-panel picks appeared ignored while top-bar picks (outside the handler) worked.
+   - Fix: handler now ignores presses inside `[data-composer-sheet="true"]` (attribute added to `BottomSheet` root in `src/shared/ui/bottom-sheet.tsx`); backdrop button + Escape + swipe still close correctly. Drawer body already scrolls (`flex-1 min-h-0 overflow-y-auto`, mobile `max-h-[86dvh]`, desktop full-height right panel) — restored behaviour verified in source.
+2. **Top-bar vs composer label desync (`ChatStudio.tsx` `compactModelName`):**
+   - Root cause: label derived from selected `modelMode` preset; after a GGUF Dolphin/local file loaded, the badge used backend state ("GGUF Ready") while the composer kept showing the previously selected preset (e.g. "Balanced").
+   - Fix: single source of truth — when `activeBackend === 'wllama-gguf'`, the loaded file name (`ggufLoadedName`, extension stripped) wins for header, composer, placeholder, and sheets.
+3. **Flattened/plain surfaces restored (pre-flatten BoardUI chrome from `d966bc5`):**
+   - Chat thread surface: restored `rounded-2xl border shadow-card p-3.5 sm:p-5` card (was borderless edge-to-edge plain).
+   - Message bubbles: user `border-accent-500/35 bg-accent-500/12`; assistant `border-separator-border bg-background-secondary-default` cards with padding; live-trace divider restored.
+4. **Removed features restored (inventory vs `5296de7^`):**
+   - Mobile unified attach `Dropdown` (sm:hidden) with Attach/Camera/Pin Sources/Knowledge toggle; desktop direct buttons + @ Sources button back to `hidden sm:inline-flex`.
+   - Runtime status line under composer (`runtimeStats || status`) restored.
+
+### Verification (actual observed output)
+- `pnpm test`: 10/10 pass.
+- `pnpm run build`: exit 0; `dist/` and `deploy/1-php-mariadb-hosting/` regenerated (index-CmC9DXlV.js / index-DaE8p_-I.css in both).
+- Dev server HTTP 200 at http://127.0.0.1:5173/.
+- LIMITATION: the in-app browser view is currently behind the account PIN pad; PIN was not guessed/bypassed, so final visual confirmation against user screenshots must be done after unlocking. Source-level handlers/classes above are exact.
+
