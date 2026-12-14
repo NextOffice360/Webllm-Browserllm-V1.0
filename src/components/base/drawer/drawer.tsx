@@ -11,6 +11,7 @@ import {
   ModalTrigger,
 } from "@/components/base/modal/modal";
 import { useDirection } from "@/components/foundations/direction/direction";
+import { useSwipe } from "@/shared/hooks/useSwipe";
 import { cx, sortCx } from "@/utils/cx";
 
 /**
@@ -89,11 +90,11 @@ const styles = sortCx({
       modal: "max-h-[85%] motion-safe:data-[entering]:-translate-y-[calc(100%+24px)] motion-safe:data-[exiting]:-translate-y-[calc(100%+24px)]",
     },
   },
-  // Side drawers only; top and bottom drawers span the screen.
+  // Side drawers only; keep 14% edge gap on phones so drawers never trap the entire viewport.
   size: {
-    sm: "max-w-[320px]",
-    md: "max-w-[400px]",
-    lg: "max-w-[600px]",
+    sm: "w-[82vw] sm:w-full max-w-[320px]",
+    md: "w-[86vw] sm:w-full max-w-[400px]",
+    lg: "w-[90vw] sm:w-full max-w-[600px]",
   },
 });
 
@@ -125,6 +126,19 @@ export function Drawer({
   const edge = styles.placement[placement];
   const side = placement === "start" || placement === "end";
 
+  const dismissDrawer = () => {
+    props.onOpenChange?.(false);
+  };
+
+  const swipeHandlers = useSwipe({
+    disabled: !props.isOpen || !isDismissable,
+    threshold: 44,
+    onSwipeRight: placement === "end" ? dismissDrawer : undefined,
+    onSwipeLeft: placement === "start" ? dismissDrawer : undefined,
+    onSwipeDown: placement === "bottom" ? dismissDrawer : undefined,
+    onSwipeUp: placement === "top" ? dismissDrawer : undefined,
+  });
+
   return (
     <AriaModalOverlay
       {...props}
@@ -134,9 +148,11 @@ export function Drawer({
     >
       <div aria-hidden className={styles.backdrop} />
       <AriaModal className={cx(styles.modal, edge.modal, side && styles.size[size])}>
-        <ModalDialog aria-label={ariaLabel} className={cx(styles.dialog, className)}>
-          {children}
-        </ModalDialog>
+        <div {...swipeHandlers} className="flex min-h-0 flex-1 flex-col">
+          <ModalDialog aria-label={ariaLabel} className={cx(styles.dialog, className)}>
+            {children}
+          </ModalDialog>
+        </div>
       </AriaModal>
     </AriaModalOverlay>
   );

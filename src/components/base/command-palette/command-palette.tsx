@@ -17,7 +17,8 @@ import {
   useFilter,
 } from "react-aria-components";
 import type { Key, MenuItemProps as AriaMenuItemProps } from "react-aria-components";
-import { RiArrowDownLine, RiArrowUpLine, RiCloseCircleFill, RiCornerDownLeftLine, RiSearchLine } from "@remixicon/react";
+import { RiArrowDownLine, RiArrowUpLine, RiCloseCircleFill, RiCloseLine, RiCornerDownLeftLine, RiSearchLine } from "@remixicon/react";
+import { useSwipe } from "@/shared/hooks/useSwipe";
 import { Kbd } from "@/components/base/kbd/kbd";
 import { useDirection } from "@/components/foundations/direction/direction";
 import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
@@ -233,6 +234,13 @@ export function CommandPalette({
     }
   };
 
+  const paletteSwipe = useSwipe({
+    disabled: !isOpen,
+    threshold: 42,
+    onSwipeDown: () => setOpen(false),
+    onSwipeUp: () => setOpen(false),
+  });
+
   useEffect(() => {
     if (shortcut === false) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -265,14 +273,23 @@ export function CommandPalette({
           "motion-safe:data-[exiting]:translate-y-2 motion-safe:data-[exiting]:scale-[0.98] motion-safe:data-[exiting]:blur-[3px]",
         )}
       >
+        <div {...paletteSwipe} className="flex min-h-0 flex-1 flex-col">
         <AriaDialog
           aria-label={label}
           className={cx(
-            "flex min-h-0 flex-1 flex-col overflow-clip rounded-2xl border border-border-button-default bg-background-primary-default shadow-sidebar outline-none",
+            "relative flex min-h-0 flex-1 flex-col overflow-clip rounded-2xl border border-border-button-default bg-background-primary-default shadow-sidebar outline-none",
             "[--color-kbd-background:var(--color-kbd-subtle-background)]",
             className,
           )}
         >
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Close command palette"
+            className="absolute end-2 top-1.5 z-20 inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary"
+          >
+            <RiCloseLine className="size-4" aria-hidden />
+          </button>
           <AriaAutocomplete
             inputValue={inputValue}
             onInputChange={(value) => {
@@ -284,7 +301,7 @@ export function CommandPalette({
             <AriaSearchField
               aria-label={label}
               autoFocus
-              className="group/search flex h-10 shrink-0 items-center gap-2.5 border-b border-separator-border ps-3.5 pe-2.5"
+              className="group/search flex h-11 shrink-0 items-center gap-2.5 border-b border-separator-border ps-3.5 pe-12"
             >
               <RiSearchLine
                 className="size-4 shrink-0 text-foreground-icon-secondary transition-colors duration-150 group-data-[empty]/search:text-foreground-icon-tertiary"
@@ -297,7 +314,7 @@ export function CommandPalette({
               <AriaButton
                 aria-label={localize("Clear search")}
                 className={cx(
-                  "flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground-icon-tertiary outline-none",
+                  "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground-icon-tertiary outline-none",
                   "transition-[opacity,scale,color] duration-150 ease-out hover:text-foreground-icon-secondary",
                   "focus-visible:ring-2 focus-visible:ring-border-focus-ring",
                   "group-data-[empty]/search:pointer-events-none group-data-[empty]/search:opacity-0 motion-safe:group-data-[empty]/search:scale-50",
@@ -371,6 +388,7 @@ export function CommandPalette({
             </div>
           )}
         </AriaDialog>
+        </div>
       </AriaModal>
     </AriaModalOverlay>
   );

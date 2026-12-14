@@ -133,6 +133,7 @@ export interface AppSettings {
   fontScale: FontScalePreset;
   accentTheme: AccentThemeKey;
   showResourceMonitor: boolean;
+  oneHandedRight: boolean;
   customSystemPrompt: string;
   localServer: LocalServerSettings;
 }
@@ -158,6 +159,7 @@ function getDefaultSettings(): AppSettings {
     fontScale: 'standard',
     accentTheme: 'blue',
     showResourceMonitor: true,
+    oneHandedRight: true,
     customSystemPrompt: '',
     localServer: {
       enabled: false,

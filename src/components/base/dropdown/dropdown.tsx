@@ -17,6 +17,8 @@ import {
   MENU_POPOVER_SURFACE,
   MENU_POPOVER_WIDTH,
 } from "@/components/base/dropdown/menu-styles";
+import { RiCloseLine } from "@remixicon/react";
+import { useSwipe } from "@/shared/hooks/useSwipe";
 import { cx } from "@/utils/cx";
 import { useDismissOnOutsidePress, useTriggerToggle } from "@/utils/use-dismiss-on-outside-press";
 
@@ -158,6 +160,11 @@ export function DropdownPopover({
   children,
 }: DropdownPopoverProps) {
   const context = useContext(DropdownContext);
+  const swipeHandlers = useSwipe({
+    threshold: 38,
+    onSwipeDown: () => context?.closeMenu(),
+    onSwipeRight: () => context?.closeMenu(),
+  });
   return (
     <AriaPopover
       ref={context?.popoverRef}
@@ -169,14 +176,30 @@ export function DropdownPopover({
         MENU_POPOVER_WIDTH,
         MENU_POPOVER_SURFACE,
         variant === "compact" && MENU_POPOVER_COMPACT,
+        "max-h-[70dvh] overflow-y-auto overscroll-contain",
         className,
       )}
     >
       {/* gap-1 keeps bare DropdownItems 4px apart, the same rhythm as the
           Select listbox; DropdownDivider's margins are sized to absorb it. */}
-      <AriaDialog aria-label={ariaLabel} className={cx("flex flex-col gap-1 outline-none", dialogClassName)}>
-        <DropdownVariantContext.Provider value={variant}>{children}</DropdownVariantContext.Provider>
-      </AriaDialog>
+      <div {...swipeHandlers}>
+        <div className="mb-1 flex items-center justify-between gap-2 border-b border-separator-border/70 px-1.5 pb-1">
+          <span className="truncate text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
+            {ariaLabel}
+          </span>
+          <button
+            type="button"
+            onClick={() => context?.closeMenu()}
+            aria-label={`Close ${ariaLabel}`}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-border-button-default bg-background-secondary-default text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary"
+          >
+            <RiCloseLine className="size-3.5" aria-hidden />
+          </button>
+        </div>
+        <AriaDialog aria-label={ariaLabel} className={cx("flex flex-col gap-1 outline-none", dialogClassName)}>
+          <DropdownVariantContext.Provider value={variant}>{children}</DropdownVariantContext.Provider>
+        </AriaDialog>
+      </div>
     </AriaPopover>
   );
 }

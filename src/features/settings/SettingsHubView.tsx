@@ -561,6 +561,21 @@ export default function SettingsHubView({
                       >
                         Show Live Device Resource Monitor Taskbar (SysMon)
                       </Switch>
+
+                      <Switch
+                        size="sm"
+                        isSelected={settings.oneHandedRight}
+                        onChange={(val) => updateSettings({ oneHandedRight: val })}
+                      >
+                        <span className="flex flex-col">
+                          <span className="text-body-2-medium text-text-primary">
+                            Right-Handed One-Handed Mobile Mode
+                          </span>
+                          <span className="text-caption-2-regular text-text-secondary">
+                            Anchors Menu drawer, primary thumb controls &amp; swipe gestures for one-hand right-thumb reach.
+                          </span>
+                        </span>
+                      </Switch>
                     </div>
 
                     <label className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">

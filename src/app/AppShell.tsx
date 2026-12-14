@@ -3,6 +3,7 @@ import {
   RiAddLine,
   RiBookOpenLine,
   RiChat3Line,
+  RiCloseLine,
   RiCommandLine,
   RiCpuLine,
   RiDeleteBinLine,
@@ -11,6 +12,7 @@ import {
   RiLogoutBoxRLine,
   RiMenuLine,
   RiNotification3Line,
+  RiPulseLine,
   RiPushpinLine,
   RiSearchLine,
   RiSettings4Line,
@@ -294,7 +296,12 @@ function WorkspaceContent() {
     disabled: mobileMenuOpen,
     threshold: 58,
     onSwipeRight: () => {
-      if (window.innerWidth < 1024) {
+      if (window.innerWidth < 1024 && !settings.oneHandedRight) {
+        setMobileMenuOpen(true);
+      }
+    },
+    onSwipeLeft: () => {
+      if (window.innerWidth < 1024 && settings.oneHandedRight) {
         setMobileMenuOpen(true);
       }
     },
@@ -302,8 +309,23 @@ function WorkspaceContent() {
 
   const drawerSwipeHandlers = useSwipe({
     disabled: !mobileMenuOpen,
-    threshold: 48,
-    onSwipeLeft: () => setMobileMenuOpen(false),
+    threshold: 44,
+    onSwipeLeft: !settings.oneHandedRight ? () => setMobileMenuOpen(false) : undefined,
+    onSwipeRight: settings.oneHandedRight ? () => setMobileMenuOpen(false) : undefined,
+  });
+
+  const bottomNavSwipeHandlers = useSwipe({
+    threshold: 40,
+    onSwipeLeft: () => {
+      const order: ActiveSection[] = ['chat', 'search', 'knowledge', 'settings'];
+      const next = order[(order.indexOf(section) + 1) % order.length];
+      setSection(next);
+    },
+    onSwipeRight: () => {
+      const order: ActiveSection[] = ['chat', 'search', 'knowledge', 'settings'];
+      const prev = order[(order.indexOf(section) - 1 + order.length) % order.length];
+      setSection(prev);
+    },
   });
 
   if (!session) {
@@ -402,14 +424,24 @@ function WorkspaceContent() {
             </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setSidebarCollapsed((v) => !v)}
-          className="hidden min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-1.5 text-text-secondary hover:bg-background-secondary-default hover:text-text-primary lg:inline-flex"
-          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          <RiSideBarLine className="size-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            className="hidden min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-1.5 text-text-secondary hover:bg-background-secondary-default hover:text-text-primary lg:inline-flex"
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            <RiSideBarLine className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation drawer"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary hover:bg-background-secondary-hover lg:hidden"
+          >
+            <RiCloseLine className="size-5" />
+          </button>
+        </div>
       </div>
 
       {/* New Chat Button */}
@@ -832,16 +864,27 @@ function WorkspaceContent() {
         </aside>
       )}
 
-      {/* Mobile Off-Canvas Drawer Backdrop (supports swipe-left to close) */}
+      {/* Mobile Off-Canvas Drawer Backdrop (right-side for one-handed reachability, swipeable to close) */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+        <div
+          className={cx(
+            'fixed inset-0 z-40 flex lg:hidden',
+            settings.oneHandedRight ? 'justify-end' : 'justify-start'
+          )}
+        >
           <div
             className="fixed inset-0 bg-black/65 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside
             {...drawerSwipeHandlers}
-            className="pb-safe relative z-10 h-full w-[82vw] max-w-[320px] border-r border-border-button-default bg-background-primary-default shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Workspace navigation drawer"
+            className={cx(
+              'pb-safe relative z-10 h-full w-[82vw] max-w-[300px] border-border-button-default bg-background-primary-default shadow-2xl',
+              settings.oneHandedRight ? 'rounded-l-2xl border-l' : 'rounded-r-2xl border-r'
+            )}
           >
             {sidebarContent}
           </aside>
@@ -883,6 +926,21 @@ function WorkspaceContent() {
             </Chip>
             <button
               type="button"
+              onClick={() => updateSettings({ showResourceMonitor: !settings.showResourceMonitor })}
+              aria-pressed={settings.showResourceMonitor}
+              title={settings.showResourceMonitor ? 'Hide Live Resource Monitor' : 'Show Live Resource Monitor'}
+              className={cx(
+                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-caption-1-semibold transition-colors',
+                settings.showResourceMonitor
+                  ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-500'
+                  : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
+              )}
+            >
+              <RiPulseLine className="size-3.5" />
+              <span>{settings.showResourceMonitor ? 'SysMon ON' : 'SysMon'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setPaletteOpen(false);
                 setInstallHelpOpen(false);
@@ -911,62 +969,154 @@ function WorkspaceContent() {
           />
         )}
 
-        {/* Mobile Native PWA Top Header */}
+        {/* Mobile Native PWA Top Header (Right-Handed One-Handed Ergonomics when enabled) */}
         <header className="flex min-h-[48px] shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-2.5 py-1.5 shadow-card lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Open navigation & chats drawer"
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1 text-caption-1-semibold text-text-primary"
-          >
-            <RiMenuLine className="size-4" />
-            <span>Menu</span>
-          </button>
+          {settings.oneHandedRight ? (
+            <>
+              <div className="flex items-center gap-1">
+                <ThemeToggle />
+                {showInstallPill && (
+                  <button
+                    type="button"
+                    onClick={() => void handleInstallApp()}
+                    aria-label="Install app"
+                    title="Install Native PWA App"
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2 py-1 text-caption-2-semibold text-accent-500"
+                  >
+                    <RiSmartphoneLine className="size-3.5" />
+                    <span>Install</span>
+                  </button>
+                )}
+              </div>
 
-          <span className="truncate text-body-2-semibold text-text-primary">
-            {section === 'chat'
-              ? activeThread?.title || 'LocalMind Chat'
-              : navItems.find((n) => n.id === section)?.label}
-          </span>
+              <span className="truncate text-body-2-semibold text-text-primary">
+                {section === 'chat'
+                  ? activeThread?.title || 'LocalMind Chat'
+                  : navItems.find((n) => n.id === section)?.label}
+              </span>
 
-          <div className="flex items-center gap-1">
-            {showInstallPill && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ showResourceMonitor: !settings.showResourceMonitor })}
+                  aria-pressed={settings.showResourceMonitor}
+                  aria-label="Toggle live system resource monitor"
+                  title={settings.showResourceMonitor ? 'Hide SysMon' : 'Show SysMon'}
+                  className={cx(
+                    'inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border transition-colors',
+                    settings.showResourceMonitor
+                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-500'
+                      : 'border-border-button-default bg-background-secondary-default text-text-secondary'
+                  )}
+                >
+                  <RiPulseLine className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  aria-label="Command palette"
+                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
+                >
+                  <RiSearchLine className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaletteOpen(false);
+                    setMobileMenuOpen(false);
+                    setRuntimeDrawerOpen(true);
+                  }}
+                  aria-label="Activity & telemetry drawer"
+                  className="relative inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
+                >
+                  <RiNotification3Line className="size-4" />
+                  {unreadNotificationsCount > 0 && (
+                    <span className="absolute top-1.5 end-1.5 size-2 rounded-full bg-accent-500" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(true)}
+                  aria-label="Open navigation & chats drawer"
+                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1 text-caption-1-semibold text-text-primary"
+                >
+                  <RiMenuLine className="size-4" />
+                  <span>Menu</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
               <button
                 type="button"
-                onClick={() => void handleInstallApp()}
-                aria-label="Install app"
-                title="Install Native PWA App"
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2 py-1 text-caption-2-semibold text-accent-500"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open navigation & chats drawer"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1 text-caption-1-semibold text-text-primary"
               >
-                <RiSmartphoneLine className="size-3.5" />
-                <span>Install</span>
+                <RiMenuLine className="size-4" />
+                <span>Menu</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              aria-label="Command palette"
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
-            >
-              <RiSearchLine className="size-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPaletteOpen(false);
-                setMobileMenuOpen(false);
-                setRuntimeDrawerOpen(true);
-              }}
-              aria-label="Activity & telemetry drawer"
-              className="relative inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
-            >
-              <RiNotification3Line className="size-4" />
-              {unreadNotificationsCount > 0 && (
-                <span className="absolute top-1.5 end-1.5 size-2 rounded-full bg-accent-500" />
-              )}
-            </button>
-            <ThemeToggle />
-          </div>
+
+              <span className="truncate text-body-2-semibold text-text-primary">
+                {section === 'chat'
+                  ? activeThread?.title || 'LocalMind Chat'
+                  : navItems.find((n) => n.id === section)?.label}
+              </span>
+
+              <div className="flex items-center gap-1">
+                {showInstallPill && (
+                  <button
+                    type="button"
+                    onClick={() => void handleInstallApp()}
+                    aria-label="Install app"
+                    title="Install Native PWA App"
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2 py-1 text-caption-2-semibold text-accent-500"
+                  >
+                    <RiSmartphoneLine className="size-3.5" />
+                    <span>Install</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ showResourceMonitor: !settings.showResourceMonitor })}
+                  aria-pressed={settings.showResourceMonitor}
+                  aria-label="Toggle live system resource monitor"
+                  className={cx(
+                    'inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border transition-colors',
+                    settings.showResourceMonitor
+                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-500'
+                      : 'border-border-button-default bg-background-secondary-default text-text-secondary'
+                  )}
+                >
+                  <RiPulseLine className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  aria-label="Command palette"
+                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
+                >
+                  <RiSearchLine className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaletteOpen(false);
+                    setMobileMenuOpen(false);
+                    setRuntimeDrawerOpen(true);
+                  }}
+                  aria-label="Activity & telemetry drawer"
+                  className="relative inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
+                >
+                  <RiNotification3Line className="size-4" />
+                  {unreadNotificationsCount > 0 && (
+                    <span className="absolute top-1.5 end-1.5 size-2 rounded-full bg-accent-500" />
+                  )}
+                </button>
+                <ThemeToggle />
+              </div>
+            </>
+          )}
         </header>
 
         <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1040,8 +1190,9 @@ function WorkspaceContent() {
         </main>
       </div>
 
-      {/* Native Mobile PWA Bottom Tab Bar (4 clean top-level tabs inside 100dvh flex shell) */}
+      {/* Native Mobile PWA Bottom Tab Bar (swipeable left/right & right-thumb friendly) */}
       <nav
+        {...bottomNavSwipeHandlers}
         aria-label="Mobile navigation"
         className="pb-safe -mx-2 -mb-2 mt-1.5 grid shrink-0 grid-cols-4 border-t border-border-button-default bg-background-primary-default/95 px-1 pt-1 backdrop-blur-md sm:-mx-3 sm:-mb-3 lg:hidden"
       >

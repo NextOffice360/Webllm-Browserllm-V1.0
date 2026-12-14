@@ -37,11 +37,13 @@ import {
   Mic,
   Play,
   Server,
+  SlidersHorizontal,
   Square,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useSwipe } from '@/shared/hooks/useSwipe';
 import { useAppSettings } from '@/app/AppSettingsContext';
 import {
   addKnowledgeDocument,
@@ -242,6 +244,21 @@ export default function ChatStudio({
   const [showControlsSheet, setShowControlsSheet] = useState(false);
   const [showContextModal, setShowContextModal] = useState(false);
   const [showComposerDropdown, setShowComposerDropdown] = useState(false);
+
+  const sourcePickerSwipe = useSwipe({
+    disabled: mentionFilter === null && !showSourcePicker,
+    threshold: 38,
+    onSwipeDown: () => {
+      setMentionFilter(null);
+      setShowSourcePicker(false);
+    },
+  });
+
+  const modelPickerSwipe = useSwipe({
+    disabled: !showComposerDropdown,
+    threshold: 38,
+    onSwipeDown: () => setShowComposerDropdown(false),
+  });
   const [partialDownloads, setPartialDownloads] = useState<DownloadMeta[]>([]);
 
   const [ggufFiles, setGgufFiles] = useState<File[]>([]);
@@ -1915,6 +1932,16 @@ export default function ChatStudio({
             Ctx {contextBudget.usedPercent}%
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowControlsSheet(true)}
+            title="Open Models & Studio Controls"
+            aria-label="Open studio controls"
+            className="inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
+          >
+            <SlidersHorizontal className="size-3.5" />
+          </button>
+
           <Dropdown>
             <DropdownTrigger
               aria-label="Chat actions menu"
@@ -2477,40 +2504,54 @@ export default function ChatStudio({
         {/* ChatGPT / Claude Style 2-Tier Composer + Inline Model Dropdown & @ Mention Picker */}
         <div ref={composerMenuRef} className="relative">
           {(mentionFilter !== null || showSourcePicker) && (
-            <div
-              role="listbox"
-              aria-label="Reference Knowledge Base Sources"
-              className="absolute bottom-full left-0 z-40 mb-2 w-[min(94vw,420px)] max-h-[52dvh] overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-2 shadow-2xl"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-separator-border px-2 py-1.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
-                    Sources (@)
-                  </span>
+            <>
+              <div
+                aria-hidden
+                onClick={() => {
+                  setMentionFilter(null);
+                  setShowSourcePicker(false);
+                }}
+                className="fixed inset-0 z-40 bg-black/45 sm:hidden"
+              />
+              <div
+                {...sourcePickerSwipe}
+                role="listbox"
+                aria-label="Reference Knowledge Base Sources"
+                className="pb-safe absolute bottom-full left-0 z-50 mb-2 w-[min(94vw,420px)] max-h-[60dvh] overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-2.5 shadow-2xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-2 max-sm:mb-0 max-sm:w-auto max-sm:rounded-3xl"
+              >
+                <div className="mb-1.5 flex justify-center sm:hidden">
+                  <span className="h-1.5 w-10 rounded-full bg-border-button-default" aria-hidden />
+                </div>
+                <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-separator-border px-1.5 pb-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
+                      Sources (@)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setUseKnowledgeBase((v) => !v)}
+                      className={cx(
+                        'rounded-md border px-1.5 py-0.5 text-caption-2-semibold',
+                        useKnowledgeBase
+                          ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
+                          : 'border-border-button-default text-text-tertiary'
+                      )}
+                    >
+                      Auto RAG: {useKnowledgeBase ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setUseKnowledgeBase((v) => !v)}
-                    className={cx(
-                      'rounded-md border px-1.5 py-0.5 text-caption-2-semibold',
-                      useKnowledgeBase
-                        ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
-                        : 'border-border-button-default text-text-tertiary'
-                    )}
+                    onClick={() => {
+                      setMentionFilter(null);
+                      setShowSourcePicker(false);
+                    }}
+                    aria-label="Close sources picker"
+                    className="inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
                   >
-                    Auto RAG: {useKnowledgeBase ? 'ON' : 'OFF'}
+                    <RiCloseLine className="size-4" />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMentionFilter(null);
-                    setShowSourcePicker(false);
-                  }}
-                  className="rounded-md px-1.5 py-0.5 text-caption-2-medium text-text-tertiary hover:text-text-primary"
-                >
-                  Close
-                </button>
-              </div>
               {filteredMentionDocs.length > 0 ? (
                 <div className="space-y-1">
                   {filteredMentionDocs.map((doc) => {
@@ -2563,15 +2604,39 @@ export default function ChatStudio({
                   )}
                 </div>
               )}
-            </div>
+              </div>
+            </>
           )}
 
           {showComposerDropdown && (
-            <div
-              role="menu"
-              aria-label="Switch AI Model"
-              className="absolute bottom-full left-0 z-40 mb-2 w-[min(94vw,420px)] max-h-[60dvh] overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-2 shadow-2xl"
-            >
+            <>
+              <div
+                aria-hidden
+                onClick={() => setShowComposerDropdown(false)}
+                className="fixed inset-0 z-40 bg-black/45 sm:hidden"
+              />
+              <div
+                {...modelPickerSwipe}
+                role="menu"
+                aria-label="Switch AI Model"
+                className="pb-safe absolute bottom-full left-0 z-50 mb-2 w-[min(94vw,420px)] max-h-[65dvh] overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-2.5 shadow-2xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-2 max-sm:mb-0 max-sm:w-auto max-sm:rounded-3xl"
+              >
+                <div className="mb-1.5 flex justify-center sm:hidden">
+                  <span className="h-1.5 w-10 rounded-full bg-border-button-default" aria-hidden />
+                </div>
+                <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-separator-border px-1.5 pb-1.5">
+                  <span className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
+                    Switch AI Model · Swipe down to close
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowComposerDropdown(false)}
+                    aria-label="Close model switcher"
+                    className="inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
+                  >
+                    <RiCloseLine className="size-4" />
+                  </button>
+                </div>
               {/* Standard Edge Presets */}
               <div className="px-2 py-1 text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
                 Standard Edge Models (WebGPU / CPU)
@@ -2764,7 +2829,8 @@ export default function ChatStudio({
                   <span>Studio Controls →</span>
                 </button>
               </div>
-            </div>
+              </div>
+            </>
           )}
 
           <ComposerLoader active={isLoadingModel || isGenerating} radius={22}>
@@ -2819,15 +2885,20 @@ export default function ChatStudio({
                 )}
               />
 
-              <div className="mt-1 flex items-center justify-between gap-2 border-t border-separator-border/60 pt-1.5">
-                <div className="flex min-w-0 items-center gap-1">
+              <div
+                className={cx(
+                  'mt-1 flex items-center justify-between gap-1.5 border-t border-separator-border/60 pt-1.5',
+                  settings.oneHandedRight ? 'flex-row' : 'flex-row'
+                )}
+              >
+                <div className="flex items-center gap-0.5">
                   <button
                     type="button"
                     disabled={isLoadingModel || isGenerating}
                     onClick={() => attachFileInputRef.current?.click()}
                     title="Attach PDF, Word, Excel, Image OCR, CSV, Markdown, or code"
                     aria-label="Attach document or image for OCR"
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
+                    className="inline-flex size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
                   >
                     <RiAttachment2 className="size-4" />
                   </button>
@@ -2838,63 +2909,9 @@ export default function ChatStudio({
                     onClick={() => cameraAttachRef.current?.click()}
                     title="Camera scan / Image OCR (English & Urdu)"
                     aria-label="Scan with camera for OCR"
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
+                    className="inline-flex size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
                   >
                     <Camera className="size-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isLoadingModel || isGenerating}
-                    onClick={handleToggleVoice}
-                    title={`Voice input (${settings.voiceLang})`}
-                    aria-label={isListeningVoice ? 'Stop voice dictation' : 'Start voice dictation'}
-                    className={cx(
-                      'inline-flex size-8 shrink-0 items-center justify-center rounded-xl transition disabled:opacity-40',
-                      isListeningVoice
-                        ? 'animate-pulse bg-status-rose-background text-status-rose-text'
-                        : 'text-text-secondary hover:bg-background-secondary-default hover:text-accent-500'
-                    )}
-                  >
-                    {isListeningVoice ? <Square className="size-3.5 fill-current" /> : <Mic className="size-4" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isLoadingModel || isGenerating}
-                    onClick={() =>
-                      updateSettings({
-                        voiceLang: settings.voiceLang.startsWith('ur') ? 'en-US' : 'ur-PK',
-                      })
-                    }
-                    title="Switch Voice Language (Urdu ur-PK / English en-US)"
-                    className="inline-flex h-7 items-center rounded-lg border border-border-button-default bg-background-secondary-default px-1.5 text-caption-2-semibold text-text-secondary hover:text-text-primary"
-                  >
-                    {VOICE_LANGUAGES.find((v) => v.code === settings.voiceLang)?.shortLabel ?? 'UR'}
-                  </button>
-
-                  {/* Inline ChatGPT/Claude Model Switcher Dropdown Trigger */}
-                  <button
-                    type="button"
-                    disabled={isLoadingModel || isGenerating}
-                    onClick={() => {
-                      setShowComposerDropdown((v) => !v);
-                      setShowSourcePicker(false);
-                    }}
-                    aria-expanded={showComposerDropdown}
-                    title="Switch AI model (Built-in, Dolphin Uncensored, or Local .gguf)"
-                    className={cx(
-                      'inline-flex min-w-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-caption-1-semibold transition disabled:opacity-50',
-                      showComposerDropdown
-                        ? 'border-accent-500 bg-accent-500/12 text-accent-500'
-                        : 'border-border-button-default bg-background-secondary-default text-text-primary hover:border-accent-500/50'
-                    )}
-                  >
-                    {activeDolphinSpec && <Flame className="size-3.5 shrink-0 text-amber-500" />}
-                    <span className="max-w-[110px] truncate sm:max-w-[190px]">
-                      {compactModelName}
-                    </span>
-                    <ChevronDown className="size-3.5 shrink-0 text-text-secondary" />
                   </button>
 
                   <button
@@ -2906,25 +2923,83 @@ export default function ChatStudio({
                     }}
                     title="Mention / Pin Knowledge Base document (@)"
                     className={cx(
-                      'inline-flex items-center gap-1 rounded-xl border px-2 py-1 text-caption-2-semibold transition',
+                      'inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-caption-2-semibold transition',
                       selectedSources.length > 0 || showSourcePicker
                         ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
                         : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
                     )}
                   >
                     <RiBookOpenLine className="size-3.5" />
-                    <span>
+                    <span className="hidden sm:inline">
                       @{selectedSources.length > 0 ? ` ${selectedSources.length}` : ' Sources'}
                     </span>
+                    {selectedSources.length > 0 && (
+                      <span className="sm:hidden">{selectedSources.length}</span>
+                    )}
                   </button>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                {/* Right-Hand Thumb Zone: Model Picker + UR/EN + Mic + Send/Stop */}
+                <div className="flex min-w-0 items-center gap-1">
+                  {/* Inline ChatGPT/Claude Model Switcher Dropdown Trigger */}
+                  <button
+                    type="button"
+                    disabled={isLoadingModel || isGenerating}
+                    onClick={() => {
+                      setShowComposerDropdown((v) => !v);
+                      setShowSourcePicker(false);
+                    }}
+                    aria-expanded={showComposerDropdown}
+                    title="Switch AI model (Built-in, Dolphin Uncensored, or Local .gguf)"
+                    className={cx(
+                      'inline-flex h-8 min-w-0 items-center gap-1 rounded-xl border px-2 text-caption-1-semibold transition disabled:opacity-50',
+                      showComposerDropdown
+                        ? 'border-accent-500 bg-accent-500/12 text-accent-500'
+                        : 'border-border-button-default bg-background-secondary-default text-text-primary hover:border-accent-500/50'
+                    )}
+                  >
+                    {activeDolphinSpec && <Flame className="size-3.5 shrink-0 text-amber-500" />}
+                    <span className="max-w-[92px] truncate sm:max-w-[175px]">
+                      {compactModelName}
+                    </span>
+                    <ChevronDown className="size-3.5 shrink-0 text-text-secondary" />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isLoadingModel || isGenerating}
+                    onClick={() =>
+                      updateSettings({
+                        voiceLang: settings.voiceLang.startsWith('ur') ? 'en-US' : 'ur-PK',
+                      })
+                    }
+                    title="Switch Voice Language (Urdu ur-PK / English en-US)"
+                    className="inline-flex h-8 items-center rounded-xl border border-border-button-default bg-background-secondary-default px-2 text-caption-2-semibold text-text-secondary hover:text-text-primary"
+                  >
+                    {VOICE_LANGUAGES.find((v) => v.code === settings.voiceLang)?.shortLabel ?? 'UR'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isLoadingModel || isGenerating}
+                    onClick={handleToggleVoice}
+                    title={`Voice input (${settings.voiceLang})`}
+                    aria-label={isListeningVoice ? 'Stop voice dictation' : 'Start voice dictation'}
+                    className={cx(
+                      'inline-flex size-8.5 shrink-0 items-center justify-center rounded-xl transition disabled:opacity-40',
+                      isListeningVoice
+                        ? 'animate-pulse bg-status-rose-background text-status-rose-text'
+                        : 'border border-border-button-default bg-background-secondary-default text-text-primary hover:text-accent-500'
+                    )}
+                  >
+                    {isListeningVoice ? <Square className="size-3.5 fill-current" /> : <Mic className="size-4" />}
+                  </button>
+
                   {isGenerating ? (
                     <button
                       type="button"
                       onClick={handleStop}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-status-rose-text/40 bg-status-rose-background px-3 py-1.5 text-caption-1-semibold text-status-rose-text hover:brightness-105"
+                      className="inline-flex h-8.5 items-center gap-1 rounded-xl border border-status-rose-text/40 bg-status-rose-background px-2.5 text-caption-1-semibold text-status-rose-text hover:brightness-105"
                     >
                       <RiStopFill className="size-4" />
                       Stop

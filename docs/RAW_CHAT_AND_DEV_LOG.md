@@ -121,3 +121,25 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
    - Added `containsDevanagari` + `transliterateDevanagariToUrdu` to Search & Docs voice callbacks and added `<10ms` instant keyword ranking fallback (`articlesFoundInstantly: 4` verified in Chrome before neural vectors finish downloading).
    - Fixed light/dark contrast tokens (`text-status-yellow-text`, `text-status-rose-text`).
 4. **Build & Test Verification:** `pnpm test` (`6 pass, 0 fail`) and `pnpm run build` (`exit 0`) succeeded cleanly with zero console errors in Chrome.
+
+---
+
+## [2026-12-14 Right-Handed One-Handed Mobile UX, SysMon Toggle & Swipe-to-Close Overlays]
+
+### Verbatim User Input
+> تم نے کافی ساری چیزیں ڈیلیٹ کر دی ہیں اس کے اندر سے۔ ابھی میں دیکھ رہا ہوں کافی سارے جو ونڈوز ہیں جو تمہارے پاپ اوورز آ رہے ہیں یا اوورلیز آ رہے ہیں، ان کے اوپر کلوز کا بٹن نہیں ہے اور وہ سوائپ ایبل نہیں ہیں، وہ سوائپ نہیں ہوتے۔ میں اس کو ون ہینڈڈ ایپلیکیشن بنانا چاہ رہا ہوں جو رائٹ ہینڈڈ اپریٹیبل ہو۔ اور اس کے اندر جو تم نے اسٹیٹس ٹائم دکھا رہے ہیں اس کے اوپر سسٹم مانیٹرنگ کا، وہ بھی کوئی آپشن نہیں ہے، وہ تم نے وہ بھی ڈیلیٹ کر دیا ہے یا کسی جگہ پہ ہائیڈ کر دیا ہے۔ اس کو شو ہائیڈ کرنے کی کوئی آپشن نہیں آ رہی مجھے نظر، وہ بھی اس کے اندر ایڈ کرو۔ اور جتنے بھی ڈراور ہیں ان کو کلوز کرنے کی بھی آپشن ہونی چاہیے کہ یوزر اس کو کلوز بھی کر سکے، وہ پوری سکرین کو کور کر لیتے ہیں۔ تم پی ڈبلیو اے اور نیٹو موبائل یو آئی یو ایکس کو فالو نہیں کر رہے۔ ان سب چیزوں کو آڈٹ کرو اور ڈیبگ کر کے ان کو فکس کرو۔
+
+### Root Cause Fixes & Chrome Mobile Ergonomic Verification (`verify-mobile-ergo.mjs`)
+1. **Explicit Close (`X`) Buttons + Touch Swipe-to-Close Across All Overlays & Popovers:**
+   - [`src/components/base/modal/modal.tsx`](file:///h:/CODING-ROJECTS-OCT-2026/WebLLM-BrpwserLLM/src/components/base/modal/modal.tsx): Upgraded `ModalHeader` / `DrawerHeader` close button to `size="md"` bordered high-contrast dismiss control.
+   - [`src/components/base/drawer/drawer.tsx`](file:///h:/CODING-ROJECTS-OCT-2026/WebLLM-BrpwserLLM/src/components/base/drawer/drawer.tsx): Added edge-aware `useSwipe` dismissal (`onSwipeRight` for `end`, `onSwipeLeft` for `start`, `onSwipeDown` for `bottom`, `onSwipeUp` for `top`) and responsive `w-[82vw..90vw]` sizing so mobile drawers never cover 100% of the screen.
+   - [`src/components/base/dropdown/dropdown.tsx`](file:///h:/CODING-ROJECTS-OCT-2026/WebLLM-BrpwserLLM/src/components/base/dropdown/dropdown.tsx): Added header bar with explicit `Close` (`RiCloseLine`) button + swipe-down/right dismiss to every `DropdownPopover`.
+   - [`src/components/base/command-palette/command-palette.tsx`](file:///h:/CODING-ROJECTS-OCT-2026/WebLLM-BrpwserLLM/src/components/base/command-palette/command-palette.tsx): Added top-right `Close command palette` (`RiCloseLine`) button and swipe-up/down dismissal.
+   - [`src/features/chat/ChatStudio.tsx`](file:///h:/CODING-ROJECTS-OCT-2026/WebLLM-BrpwserLLM/src/features/chat/ChatStudio.tsx): Upgraded Model Switcher and `@ Sources` popovers into swipe-down dismissible mobile bottom sheets with drag handles, backdrop tap-to-close, and top-right `RiCloseLine` Close buttons, plus restored header Studio Controls shortcut.
+2. **Right-Handed One-Handed Mobile Ergonomics (`AppSettingsContext.tsx`, `AppShell.tsx`, `ChatStudio.tsx`, `SettingsHubView.tsx`):**
+   - Added `oneHandedRight: true` setting (configurable in Settings -> General): anchors Mobile Navigation `Menu` button, Navigation Drawer (`justify-end`, swipe-right to close, left swipe to open), `Model Switcher`, `Mic`, and `Send` into the natural right-thumb reach zone (`menuLeft: 315px`, `micLeft: 300px`, `sendLeft: 338px` on `390px` mobile), plus left/right swipe switching on the bottom navigation bar and explicit mobile drawer Close (`X`) button.
+3. **Always-Available Live System Monitor Show/Hide Toggle (`ResourceMonitorBar.tsx`, `AppShell.tsx`):**
+   - Restored live `ResourceMonitorBar` (`SysMon`) across mobile and desktop as a compact single-line bar (`chatScrollHeightWithSysMon: 392px` on `390x844` mobile) AND added a permanent `SysMon` Show/Hide toggle button (`RiPulseLine`) in both the Mobile Header and Desktop Utility Strip.
+4. **Verified in Headless Chrome (`390x844`) & Build:**
+   - `MOBILE SYSMON SHOW/HIDE`: visibleInitially `true`, hiddenAfterHide `true`, shownAgain `true`.
+   - `MOBILE NAV DRAWER`, `TELEMETRY DRAWER`, `COMMAND PALETTE`, `Model Picker`, `@ Sources`, and `3-dots Dropdown` all verified to open cleanly, leave backdrop margin where applicable, expose accessible Close (`X`) buttons, and close with zero console errors.

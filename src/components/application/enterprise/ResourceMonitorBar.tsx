@@ -61,7 +61,7 @@ export function ResourceMonitorBar({
     <div
       role="region"
       aria-label="Live Device Resource Monitor"
-      className="hidden shrink-0 flex-col rounded-xl border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-2-medium text-text-secondary shadow-2xs lg:flex"
+      className="flex shrink-0 flex-col rounded-xl border border-border-button-default bg-background-primary-default px-2.5 py-1 text-caption-2-medium text-text-secondary shadow-2xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Compact Always-Visible Strip */}

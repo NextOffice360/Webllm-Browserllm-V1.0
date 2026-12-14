@@ -273,7 +273,12 @@ export function ModalHeader({
         {children}
       </div>
       {showCloseButton ? (
-        <CloseButton size="sm" aria-label={closeLabel} onClick={close} className="mt-0.5 -me-1 shrink-0" />
+        <CloseButton
+          size="md"
+          aria-label={closeLabel}
+          onClick={close}
+          className="-me-1 shrink-0 rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary hover:bg-background-secondary-hover"
+        />
       ) : null}
     </div>
   );
