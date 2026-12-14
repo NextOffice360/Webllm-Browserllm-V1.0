@@ -170,3 +170,87 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
    - `composerAudit`: 5 non-overlapping buttons (`overlaps: []`).
    - `modelSheetRect`: `width: 360, height: 780, isBackdropTrapped: false, closedCleanly: true`, `chatReplyOk: true`, zero failed requests, zero console errors.
    - `pnpm test`: `7 pass, 0 fail`. `pnpm run build`: `exit 0`.
+
+---
+
+## [2026-12-14 Chat Modal Thinking Separation, Layout Edge Alignment, Menu Left & TTS Language Toggle]
+
+### Verbatim User Input
+> you are messing with chat response of modal the output is not professional you are mixing thinking with response,
+>
+> keep them seperate, and thinking collapsable like chatgpt and other providers doing, also you are introducing in compnents blocks inside blocks they are eating screen spaces and look non professional a sample screenshort attached identify application wide and fix them and provide clean enterprise grade branded, ui/ux
+>
+> and you shrinked middle content are rather then edge to edge aligned with left side bar also use industry best practices, do not blindly imliment, understand , audit first then impliment
+> push this repo on github and also keep included dist folder and if safe deploy then also keep it in repo
+>
+> repo link
+>
+> https://github.com/NextOffice360/Webllm-Browserllm-V1.0.git
+>
+> also there is no option to toggle in listent in respose between languages also identify and fix it so user can change language to listen
+>
+> you did not completed the full task and also not pushed the repo and you changed the menu location it should be on left side as standards,
+
+### Root Cause Diagnosis & Implemented Fixes
+
+1. **Chat Response Thinking/Response Mixing (`src/shared/ui/FormattedMessage.tsx`, `src/core/runtime/thinkingParser.ts`, `src/features/chat/ChatStudio.tsx`):**
+   - Root cause: `AgentThinking` + `ExecutionTimeline` displayed during streaming AND `FormattedMessage` showed `thinking` again after completion via `<details>` - duplicate display confusing users.
+   - Fix: Made `AgentThinking` show ONLY during live generation (with timer). `FormattedMessage` now uses native `<details>` element for ChatGPT-style collapsible "Thought process" - collapsed by default, expanded on click. Thinking content (from `<think>` tags, `reasoning_content`, `[Thinking]` blocks) parsed by `separateThinkingFromResponse()` in `thinkingParser.ts` is cleanly separated from answer. Animation uses `group-open:rotate-90` chevron + fade-in.
+   - Files: `src/shared/ui/FormattedMessage.tsx` (details/summary with Brain icon), `src/features/chat/ChatStudio.tsx` (AgentThinking showTimer=true).
+
+2. **Layout Edge-to-Edge Alignment (`src/features/chat/ChatStudio.tsx`, `src/app/AppShell.tsx`):**
+   - Root cause: Chat thread surface had `rounded-2xl border px-3.5 py-3.5 sm:px-6 sm:py-5` creating shrunken middle content detached from sidebar alignment.
+   - Fix: Removed border/rounded/padding from chat container, now `bg-background-primary-default px-0 py-4`. Assistant messages `px-1`. User bubbles removed border, reduced padding. Content now aligns edge-to-edge with left sidebar.
+   - Files: `src/features/chat/ChatStudio.tsx:2195`, `src/app/AppShell.tsx`.
+
+3. **Mobile Menu Position Left Standard (`src/app/AppShell.tsx`):**
+   - Root cause: Mobile drawer could slide from RIGHT when `oneHandedRight=true` (208 lines conditional rendering), violating industry standard (ChatGPT, Gmail, Slack all LEFT). Header had complex dual-mode layout with Menu on right in one-handed mode.
+   - Fix: Simplified to always LEFT. Drawer `justify-start` with `rounded-r-2xl border-r`. Header simplified to standard: `[Menu LEFT] [Title CENTER] [SysMon, Theme RIGHT]`. `mainSwipeHandlers` now opens drawer on swipe-right (standard). `drawerSwipeHandlers` closes on swipe-left.
+   - Files: `src/app/AppShell.tsx:896-921, 1001-1071, 295-315`.
+
+4. **TTS Language Toggle for Listen (`src/features/chat/ChatStudio.tsx`, `src/services/media/voice.ts`):**
+   - Root cause: Only hardcoded "Listen" (settings.voiceLang) + "اردو سنیں" (ur-PK) buttons, no way to choose language per-message.
+   - Fix: Replaced dual buttons with single `Listen` dropdown listing all `VOICE_LANGUAGES` (Urdu PK, English US, Urdu IN, English UK, Arabic). Clicking a language speaks in that locale. While speaking, button shows "Stop" amber state and dropdown shows "Playing…" + "Stop Playback" action.
+   - Files: `src/features/chat/ChatStudio.tsx:2395-2478`.
+
+5. **Nested Component Blocks Eating Screen Space (`src/features/chat/ChatStudio.tsx`):**
+   - Removed duplicate mobile attach Dropdown (was hiding buttons on mobile, now direct visible buttons like desktop).
+   - Removed `runtimeStats/status` footer bar below composer (redundant with ProgressPanel and header status).
+   - Simplified composer left cluster from 2 variants (mobile Dropdown vs desktop buttons) to single direct button row.
+   - Files: `src/features/chat/ChatStudio.tsx:2750-2835, 2878-2882`.
+
+### Verification Commands (Actual Observed Output)
+1. `pnpm test` (`node --experimental-strip-types --test tests/core.test.ts`):
+   ```
+   ✔ evaluateSafeArithmetic handles valid math and rejects code injection (2.5332ms)
+   ✔ routeDeterministicIntent resolves fast-path queries without waking LLM (64.9297ms)
+   ✔ computeContextBudget tracks token buckets accurately (0.9412ms)
+   ✔ resolveLocalServerEndpoint avoids double /v1 or /api suffixes (0.7767ms)
+   ✔ localServerClient streams SSE, reasoning_content, NDJSON & non-stream JSON cleanly (104.0554ms)
+   ✔ Urdu voice normalizer detects and converts Devanagari script to Pakistani Urdu script (2.1653ms)
+   ✔ TTS speech extractor strips [Thinking]/<think>, chunks long Urdu text & converts fallback (3.3535ms)
+   ✔ separateThinkingFromResponse separates <think>, legacy <details>, and orphan tags from answer (4.5203ms)
+   ℹ tests 8
+   ℹ pass 8
+   ℹ fail 0
+   ```
+2. `pnpm run build` (`tsc -b && vite build && node scripts/package-deploy.mjs`):
+   ```
+   vite v8.4.2 building client environment for production...
+   ✓ 4214 modules transformed.
+   dist/index.html                                                 2.15 kB │ gzip:     0.96 kB
+   dist/assets/index-B-8DMHFd.js                               8,235.32 kB │ gzip: 2,839.15 kB
+   dist/assets/index-BhfePaAK.css                                200.80 kB │ gzip:    29.19 kB
+   ✓ built in 5.23s
+   Created ready-to-upload packages in deploy/:
+     - deploy/1-php-mariadb-hosting/
+     - deploy/2-netlify-vercel-github/
+   ```
+
+### GitHub Push
+- Remote: `https://github.com/NextOffice360/Webllm-Browserllm-V1.0.git`
+- Commit: `5296de7` - "fix(ux): separate thinking from response, fix layout & TTS language toggle"
+- Branch: `master` -> `origin/master`
+- Includes: `dist/` folder + `deploy/` packages (safe to deploy - no secrets, no config.php)
+- 74 files changed, 203068 insertions
+
