@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   RiAddLine,
   RiBookOpenLine,
@@ -73,6 +73,46 @@ import { cx } from '@/utils/cx';
 
 type ActiveSection = PluginSection;
 
+class SectionErrorBoundary extends Component<
+  { sectionName: string; children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { sectionName: string; children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(err: unknown) {
+    return {
+      hasError: true,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="m-auto flex max-w-md flex-col items-center gap-3 rounded-2xl border border-border-button-default bg-background-primary-default p-6 text-center shadow-card">
+          <p className="text-headline-semibold text-text-primary">
+            {this.props.sectionName} encountered a rendering issue
+          </p>
+          <p className="text-body-2-regular text-text-secondary break-words">
+            {this.state.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2 text-caption-1-semibold text-text-white shadow-nav-selected"
+          >
+            Reload Section
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function WorkspaceContent() {
   const { settings, updateSettings } = useAppSettings();
   const [pluginRuntime] = useState(() => detectPluginRuntimeMode());
@@ -85,6 +125,11 @@ function WorkspaceContent() {
   const [pinMsg, setPinMsg] = useState<string | null>(null);
 
   const [section, setSection] = useState<ActiveSection>(() => {
+    const urlTab =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
+    if (urlTab === 'chat' || urlTab === 'search' || urlTab === 'knowledge' || urlTab === 'settings') {
+      return urlTab;
+    }
     if (pluginRuntime.isEmbedded) return pluginRuntime.initialSection;
     const saved = localStorage.getItem('browser_ai_active_section');
     if (saved === 'chat' || saved === 'search' || saved === 'knowledge' || saved === 'settings') {
@@ -107,7 +152,7 @@ function WorkspaceContent() {
   const [ragContext, setRagContext] = useState<string | null>(null);
 
   const [threads, setThreads] = useState<ChatThread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string>('');
+  const [activeThreadId, setActiveThreadId] = useState<string>('localmind-default');
   const [threadSearch, setThreadSearch] = useState('');
   const [knowledgeDocCount, setKnowledgeDocCount] = useState(0);
 
@@ -194,15 +239,22 @@ function WorkspaceContent() {
   }, []);
 
   const refreshThreads = useCallback(async () => {
-    const list = await listThreads();
-    if (list.length === 0) {
-      const first = await createThread('New Chat');
-      setThreads([first]);
-      setActiveThreadId(first.id);
-      return;
+    try {
+      const list = await listThreads();
+      if (list.length === 0) {
+        const first = await createThread('New Chat');
+        setThreads([first]);
+        setActiveThreadId(first.id);
+        return;
+      }
+      setThreads(list);
+      setActiveThreadId((curr) =>
+        curr && list.some((t) => t.id === curr) ? curr : list[0].id
+      );
+    } catch {
+      // Fallback keeps ChatStudio mounted on installed mobile PWAs even if IDB stalls
+      setActiveThreadId((curr) => curr || 'localmind-default');
     }
-    setThreads(list);
-    setActiveThreadId((curr) => (curr && list.some((t) => t.id === curr) ? curr : list[0].id));
   }, []);
 
   const refreshKnowledgeCount = useCallback(async () => {
@@ -609,7 +661,7 @@ function WorkspaceContent() {
   const unreadNotificationsCount = notifications.filter((n) => n.unread).length;
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background-full p-2 sm:p-3 lg:flex-row lg:gap-3">
+    <div className="pt-safe flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-background-full p-2 sm:p-3 lg:flex-row lg:gap-3">
       <LockScreenOverlay session={session} onSessionChange={(s) => setSession(s)} />
 
       <GlobalCommandPalette
@@ -918,12 +970,12 @@ function WorkspaceContent() {
           </div>
         </header>
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className={section === 'chat' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-            {activeThreadId && (
+        <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className={section === 'chat' ? 'flex h-full min-h-0 flex-1 flex-col' : 'hidden'}>
+            <SectionErrorBoundary sectionName="Chat Studio">
               <ChatStudio
                 capabilities={capabilities}
-                activeThreadId={activeThreadId}
+                activeThreadId={activeThreadId || 'localmind-default'}
                 activeThreadTitle={activeThread?.title ?? 'Chat'}
                 ragContext={ragContext}
                 knowledgeDocCount={knowledgeDocCount}
@@ -934,51 +986,57 @@ function WorkspaceContent() {
                 onNewChat={() => void handleNewChat()}
                 onEngineStatusChange={setEngineBadge}
               />
-            )}
+            </SectionErrorBoundary>
           </div>
 
           <div
             className={
               section === 'search'
-                ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
+                ? 'h-full min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
                 : 'hidden'
             }
           >
-            <SemanticSearchView
-              preferWebGPU={capabilities?.webgpuAvailable ?? true}
-              onUseResultsInChat={(s) => void handleSendSearchToChat(s)}
-              onOpenSetupWizard={() => setSection('settings')}
-            />
+            <SectionErrorBoundary sectionName="Smart Search">
+              <SemanticSearchView
+                preferWebGPU={capabilities?.webgpuAvailable ?? true}
+                onUseResultsInChat={(s) => void handleSendSearchToChat(s)}
+                onOpenSetupWizard={() => setSection('settings')}
+              />
+            </SectionErrorBoundary>
           </div>
 
           <div
             className={
               section === 'knowledge'
-                ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
+                ? 'h-full min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
                 : 'hidden'
             }
           >
-            <KnowledgeBaseView
-              preferWebGPU={capabilities?.webgpuAvailable ?? true}
-              onUseContextInChat={(s) => void handleSendSearchToChat(s)}
-              onKnowledgeUpdated={() => void refreshKnowledgeCount()}
-            />
+            <SectionErrorBoundary sectionName="Docs & OCR Studio">
+              <KnowledgeBaseView
+                preferWebGPU={capabilities?.webgpuAvailable ?? true}
+                onUseContextInChat={(s) => void handleSendSearchToChat(s)}
+                onKnowledgeUpdated={() => void refreshKnowledgeCount()}
+              />
+            </SectionErrorBoundary>
           </div>
 
           <div
             className={
               section === 'settings'
-                ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
+                ? 'h-full min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
                 : 'hidden'
             }
           >
-            <SettingsHubView
-              capabilities={capabilities}
-              heapStats={heapStats}
-              onRefreshDiagnostics={() => void refreshDiagnostics()}
-              onSyncMariaDB={() => setSection('search')}
-              onOpenChat={() => setSection('chat')}
-            />
+            <SectionErrorBoundary sectionName="Settings & Deploy Hub">
+              <SettingsHubView
+                capabilities={capabilities}
+                heapStats={heapStats}
+                onRefreshDiagnostics={() => void refreshDiagnostics()}
+                onSyncMariaDB={() => setSection('search')}
+                onOpenChat={() => setSection('chat')}
+              />
+            </SectionErrorBoundary>
           </div>
         </main>
       </div>

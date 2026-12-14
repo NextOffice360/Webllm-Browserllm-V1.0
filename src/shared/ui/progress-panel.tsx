@@ -1,6 +1,9 @@
 import { RiStopFill } from '@remixicon/react';
 import { formatProgressDetails, type ProgressSnapshot } from '@/services/ai/progress';
-import { AgentThinking, type AgentThinkingVariant } from '@/shared/ui/agent-thinking';
+import {
+  AgentThinking,
+  type AgentThinkingVariant,
+} from '@/components/application/agent-thinking/agent-thinking';
 
 interface ProgressPanelProps {
   progress: ProgressSnapshot | null;

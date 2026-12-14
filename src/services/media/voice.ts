@@ -15,6 +15,150 @@ export const VOICE_LANGUAGES: VoiceLanguageOption[] = [
   { code: 'ar-SA', label: 'Arabic (العربية)', shortLabel: 'AR', dir: 'rtl' },
 ];
 
+export function containsDevanagari(text: string): boolean {
+  return /[\u0900-\u097F]/.test(text);
+}
+
+/**
+ * Phonetic Devanagari-to-Pakistani-Urdu transliterator.
+ * Used when Android/Chrome SpeechRecognition returns Devanagari Hindi glyphs
+ * while the user is dictating in Pakistani Urdu (`ur-PK`).
+ */
+export function transliterateDevanagariToUrdu(input: string): string {
+  if (!containsDevanagari(input)) return input;
+
+  // Multi-character nukta & conjunct sequences first
+  let s = input
+    .replace(/क़/g, 'ق')
+    .replace(/ख़/g, 'خ')
+    .replace(/ग़/g, 'غ')
+    .replace(/ज़/g, 'ز')
+    .replace(/ड़/g, 'ڑ')
+    .replace(/ढ़/g, 'ڑھ')
+    .replace(/फ़/g, 'ف')
+    .replace(/य़/g, 'ی')
+    .replace(/क्ष/g, 'کش')
+    .replace(/त्र/g, 'تر')
+    .replace(/ज्ञ/g, 'گی');
+
+  const indepVowels: Record<string, string> = {
+    अ: 'ا',
+    आ: 'آ',
+    इ: 'اِ',
+    ई: 'ای',
+    उ: 'اُ',
+    ऊ: 'او',
+    ए: 'اے',
+    ऐ: 'اے',
+    ओ: 'او',
+    औ: 'او',
+    ऋ: 'ر',
+  };
+
+  const aspirated: Record<string, string> = {
+    ख: 'کھ',
+    घ: 'گھ',
+    छ: 'چھ',
+    झ: 'جھ',
+    ठ: 'ٹھ',
+    ढ: 'ڈھ',
+    थ: 'تھ',
+    ध: 'دھ',
+    फ: 'پھ',
+    भ: 'بھ',
+  };
+
+  const consonants: Record<string, string> = {
+    क: 'ک',
+    ग: 'گ',
+    च: 'چ',
+    ज: 'ج',
+    ट: 'ٹ',
+    ड: 'ڈ',
+    ण: 'ن',
+    त: 'ت',
+    द: 'د',
+    न: 'ن',
+    प: 'پ',
+    ब: 'ب',
+    म: 'م',
+    य: 'ی',
+    र: 'ر',
+    ल: 'ل',
+    व: 'و',
+    श: 'ش',
+    ष: 'ش',
+    स: 'س',
+    ह: 'ہ',
+    ङ: 'ن',
+    ञ: 'ن',
+    ळ: 'ل',
+  };
+
+  const matras: Record<string, string> = {
+    'ा': 'ا',
+    'ि': '',
+    'ी': 'ی',
+    'ु': '',
+    'ू': 'و',
+    'े': 'ے',
+    'ै': 'ے',
+    'ो': 'و',
+    'ौ': 'و',
+    'ं': 'ں',
+    'ँ': 'ں',
+    'ः': 'ہ',
+    '्': '',
+    'ृ': 'ر',
+  };
+
+  const digitsAndPunct: Record<string, string> = {
+    '।': '۔',
+    '॥': '۔',
+    '?': '؟',
+    ',': '،',
+    '०': '۰',
+    '१': '۱',
+    '२': '۲',
+    '३': '۳',
+    '४': '۴',
+    '५': '۵',
+    '६': '۶',
+    '७': '۷',
+    '८': '۸',
+    '९': '۹',
+  };
+
+  let out = '';
+  const chars = Array.from(s);
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (digitsAndPunct[ch] !== undefined) {
+      out += digitsAndPunct[ch];
+    } else if (indepVowels[ch] !== undefined) {
+      out += indepVowels[ch];
+    } else if (aspirated[ch] !== undefined) {
+      out += aspirated[ch];
+    } else if (consonants[ch] !== undefined) {
+      out += consonants[ch];
+    } else if (matras[ch] !== undefined) {
+      out += matras[ch];
+    } else if (ch === '़') {
+      // Standalone nukta already handled above
+    } else {
+      out += ch;
+    }
+  }
+
+  return out
+    .replace(/हैं(\s|$)/g, 'ہیں$1')
+    .replace(/है(\s|$)/g, 'ہے$1')
+    .replace(/में(\s|$)/g, 'میں$1')
+    .replace(/नहीं(\s|$)/g, 'نہیں$1')
+    .replace(/कया(\s|$)/g, 'کیا$1')
+    .replace(/क्या(\s|$)/g, 'کیا$1');
+}
+
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
   confidence: number;

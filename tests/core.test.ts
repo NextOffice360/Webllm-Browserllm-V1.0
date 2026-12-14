@@ -15,6 +15,10 @@ import {
   streamLocalServerChat,
   testLocalServerConnection,
 } from '../src/services/ai/localServerClient.ts';
+import {
+  containsDevanagari,
+  transliterateDevanagariToUrdu,
+} from '../src/services/media/voice.ts';
 
 test('evaluateSafeArithmetic handles valid math and rejects code injection', () => {
   assert.equal(evaluateSafeArithmetic('24 * 18 + 10'), 442);
@@ -171,4 +175,13 @@ test('localServerClient streams SSE, reasoning_content, NDJSON & non-stream JSON
   } finally {
     srv.close();
   }
+});
+
+test('Urdu voice normalizer detects and converts Devanagari script to Pakistani Urdu script', () => {
+  assert.equal(containsDevanagari('आप कैसे हैं'), true);
+  assert.equal(containsDevanagari('آپ کیسے ہیں'), false);
+  const converted = transliterateDevanagariToUrdu('आप आज कैसे हैं और मेरा नाम अहमद है');
+  assert.equal(containsDevanagari(converted), false);
+  assert.match(converted, /[\u0600-\u06FF]/);
+  assert.equal(transliterateDevanagariToUrdu('پاکستان زندہ باد'), 'پاکستان زندہ باد');
 });

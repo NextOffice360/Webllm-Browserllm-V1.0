@@ -12,3 +12,4 @@
    - Audit Vite dev logs for errors or watcher loops.
    - Create a clean Git checkpoint commit.
    - Never fabricate test results or claim unrun browser checks.
+8. **Mandatory Raw Chat & Verbose Debug Logging:** Append EVERY raw user prompt, bug report, root-cause diagnosis, modified file list, and verified command/test output into [`docs/RAW_CHAT_AND_DEV_LOG.md`](file:///h:/CODING-ROJECTS-OCT-2026/WebLLM-BrpwserLLM/docs/RAW_CHAT_AND_DEV_LOG.md) before closing any task. Also maintain parity across `RULES.md`, `CLAUDE.md`, and `AGENTS.md`.

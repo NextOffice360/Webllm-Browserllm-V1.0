@@ -96,10 +96,11 @@ import {
   type ResumableProgressEvent,
 } from '@/services/ai/resumableFetch';
 import {
+  containsDevanagari,
   speakText,
   startNativeVoiceRecognition,
   stopSpeaking,
-  tryNativeBrowserTranslate,
+  transliterateDevanagariToUrdu,
   VOICE_LANGUAGES,
 } from '@/services/media/voice';
 import { computeContextBudget } from '@/core/runtime/contextBudget';
@@ -117,8 +118,12 @@ import {
   DropdownTrigger,
 } from '@/components/base/dropdown/dropdown';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from '@/components/base/modal/modal';
+import { Spinner } from '@/components/base/spinner/spinner';
+import {
+  AgentThinking,
+  type AgentThinkingVariant,
+} from '@/components/application/agent-thinking/agent-thinking';
 import { cx } from '@/utils/cx';
-import { AgentThinking, type AgentThinkingVariant } from '@/shared/ui/agent-thinking';
 import { AlertBanner } from '@/shared/ui/AlertBanner';
 import { BottomSheet } from '@/shared/ui/bottom-sheet';
 import { Chip } from '@/shared/ui/boardui/chip';
@@ -222,7 +227,7 @@ export default function ChatStudio({
     const saved = localStorage.getItem('browser_ai_thinking_variant');
     return saved === 'wave' || saved === 'spin' || saved === 'stars' || saved === 'infinity'
       ? saved
-      : 'wave';
+      : 'infinity';
   });
   const [temperature, setTemperature] = useState(() => {
     const saved = Number.parseFloat(localStorage.getItem('browser_ai_temperature') || '');
@@ -605,29 +610,25 @@ export default function ChatStudio({
     voiceStopRef.current = startNativeVoiceRecognition({
       lang: settings.voiceLang,
       onInterim: (interim) => {
-        setStatus(`Hearing: ${interim}`);
+        const cleanInterim =
+          settings.voiceLang.startsWith('ur') && containsDevanagari(interim)
+            ? transliterateDevanagariToUrdu(interim)
+            : interim;
+        setStatus(`Hearing: ${cleanInterim}`);
       },
-      onFinal: async (spoken) => {
+      onFinal: (spoken) => {
         setIsListeningVoice(false);
         voiceStopRef.current = null;
-        let text = spoken;
-        if (
-          settings.autoTranslateVoiceToEnglish &&
-          !settings.voiceLang.startsWith('en')
-        ) {
-          const translated = await tryNativeBrowserTranslate(
-            spoken,
-            settings.voiceLang,
-            'en'
-          );
-          if (translated) {
-            text = translated;
-            setStatus(`Voice Urdu "${spoken}" -> "${translated}"`);
-          } else {
-            setStatus(`Captured voice (${settings.voiceLang})`);
-          }
-        }
-        setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+        const normalized =
+          settings.voiceLang.startsWith('ur') && containsDevanagari(spoken)
+            ? transliterateDevanagariToUrdu(spoken)
+            : spoken;
+        setStatus(
+          settings.voiceLang.startsWith('ur')
+            ? `Captured Urdu (${settings.voiceLang}): ${normalized}`
+            : `Captured voice (${settings.voiceLang})`
+        );
+        setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${normalized}` : normalized));
       },
       onError: (msg) => {
         setIsListeningVoice(false);
@@ -1390,13 +1391,17 @@ export default function ChatStudio({
     const customPrefix = settings.customSystemPrompt.trim()
       ? `${settings.customSystemPrompt.trim()}\n\n`
       : '';
+    const urduScriptRule =
+      hasUrduOrArabic || settings.voiceLang.startsWith('ur')
+        ? ' STRICT URDU SCRIPT RULE: Reply in pure Pakistani Urdu using Arabic/Nastaliq Urdu script ONLY (اردو حروفِ تہجی، مثلاً آپ کی کیا مدد کروں). NEVER output Hindi Devanagari script (अ आ इ...).'
+        : '';
     const systemContent =
       customPrefix +
       (contextBlocks.length > 0
-        ? `You are an expert assistant. Answer cleanly using Markdown headings, bullet points, or tables when helpful, and ground your answer accurately in these local sources${hasUrduOrArabic ? ' in the user language' : ''}:\n\n${contextBlocks.join('\n\n')}`
+        ? `You are an expert assistant. Answer cleanly using Markdown headings, bullet points, or tables when helpful, and ground your answer accurately in these local sources:${urduScriptRule}\n\n${contextBlocks.join('\n\n')}`
         : hasUrduOrArabic
-          ? 'You are a helpful, well-structured assistant. Understand Urdu/Arabic or English clearly and give practical answers using clean bullet points.'
-          : 'You are a helpful, well-structured assistant running locally in the user’s browser. Format complex answers cleanly with headings, short paragraphs, or bullet lists.');
+          ? `You are a helpful, well-structured assistant.${urduScriptRule} Give practical answers using clean formatting.`
+          : `You are a helpful, well-structured assistant.${urduScriptRule} Keep answers clear, direct, and well formatted.`);
 
     const tokenLimit = RESPONSE_LENGTH_TOKENS[settings.responseLength];
 
@@ -1421,9 +1426,11 @@ export default function ChatStudio({
 
     setIsGenerating(true);
 
+    // Keep recent 8 turns so context prefill & Live Cloud HTTP payloads remain fast
+    const recentHistory = previousHistory.slice(-8);
     const apiMessages = [
       { role: 'system' as const, content: systemContent },
-      ...previousHistory.map((m) => ({ role: m.role, content: m.content })),
+      ...recentHistory.map((m) => ({ role: m.role, content: m.content })),
       { role: 'user' as const, content: userText },
     ];
 
@@ -1823,7 +1830,7 @@ export default function ChatStudio({
   };
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-col gap-2">
+    <div className="mx-auto flex h-full min-h-0 flex-1 w-full max-w-4xl flex-col gap-2">
       {/* Compact Studio Header */}
       <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-3 py-2 shadow-card sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
@@ -2223,7 +2230,12 @@ export default function ChatStudio({
           </div>
         ) : (
           <div className="flex flex-col gap-3.5">
-            {messages.map((msg, idx) => (
+            {messages.map((msg, idx) => {
+              const isLastAssistant =
+                msg.role === 'assistant' && idx === messages.length - 1;
+              const showLiveTrace =
+                isLastAssistant && (isGenerating || isLoadingModel);
+              return (
               <motion.div
                 key={idx}
                 initial={{ opacity: 0, y: 5 }}
@@ -2244,6 +2256,8 @@ export default function ChatStudio({
                 >
                   {msg.role === 'user' ? (
                     <RiUser3Line className="size-4" />
+                  ) : showLiveTrace ? (
+                    <Spinner size="sm" className="text-accent-500" />
                   ) : (
                     <RiRobot2Line className="size-4" />
                   )}
@@ -2257,14 +2271,40 @@ export default function ChatStudio({
                       : 'border border-separator-border bg-background-secondary-default text-text-primary'
                   )}
                 >
+                  {showLiveTrace && (
+                    <div className="mb-2.5 space-y-2 border-b border-separator-border pb-2.5">
+                      <AgentThinking
+                        variant={thinkingVariant}
+                        tone="accent"
+                        label={
+                          isLoadingModel
+                            ? thinkingLabel
+                            : activeBackend === 'local-server'
+                              ? `Streaming from ${settings.localServer.modelName || 'Live API'}`
+                              : 'Generating response locally'
+                        }
+                      />
+                      {executionSteps.length > 0 && (
+                        <ExecutionTimeline title="Execution Trace" steps={executionSteps} />
+                      )}
+                    </div>
+                  )}
+
                   {msg.role === 'assistant' ? (
                     msg.content ? (
                       <FormattedMessage content={msg.content} citations={msg.citations} />
-                    ) : (
+                    ) : !showLiveTrace ? (
                       <div className="text-text-tertiary">...</div>
-                    )
+                    ) : null
                   ) : (
-                    <div dir="auto" className="whitespace-pre-wrap break-words">
+                    <div
+                      dir="auto"
+                      lang={/[\u0600-\u06FF]/.test(msg.content) ? 'ur' : undefined}
+                      className={cx(
+                        'whitespace-pre-wrap break-words',
+                        /[\u0600-\u06FF]/.test(msg.content) && 'font-urdu text-right leading-[2.05]'
+                      )}
+                    >
                       {msg.content}
                     </div>
                   )}
@@ -2347,7 +2387,8 @@ export default function ChatStudio({
                   )}
                 </div>
               </motion.div>
-            ))}
+              );
+            })}
             <div ref={chatEndRef} />
           </div>
         )}
@@ -2363,23 +2404,6 @@ export default function ChatStudio({
             stopLabel="Pause / Stop"
             onStop={() => void handleCancelLoading()}
           />
-        )}
-
-        {!isLoadingModel && isGenerating && (
-          <div className="space-y-1.5 px-1">
-            <AgentThinking
-              variant={thinkingVariant}
-              label={
-                activeBackend === 'local-server'
-                  ? `Streaming from ${settings.localServer.modelName || 'Live API'}`
-                  : 'Generating response locally'
-              }
-              tone="primary"
-            />
-            {executionSteps.length > 0 && (
-              <ExecutionTimeline title="Execution Trace" steps={executionSteps} />
-            )}
-          </div>
         )}
 
         {/* Pinned @ Knowledge Sources & Attached Files */}
@@ -2754,9 +2778,16 @@ export default function ChatStudio({
               <textarea
                 ref={textareaRef}
                 dir={
-                  settings.voiceLang.startsWith('ur') || settings.voiceLang.startsWith('ar')
+                  /[\u0600-\u06FF]/.test(prompt) ||
+                  settings.voiceLang.startsWith('ur') ||
+                  settings.voiceLang.startsWith('ar')
                     ? 'auto'
                     : 'ltr'
+                }
+                lang={
+                  /[\u0600-\u06FF]/.test(prompt) || settings.voiceLang.startsWith('ur')
+                    ? 'ur'
+                    : undefined
                 }
                 rows={1}
                 value={prompt}
@@ -2781,7 +2812,11 @@ export default function ChatStudio({
                       ? `اردو یا انگریزی میں لکھیں یا بولیں (${compactModelName})...`
                       : `Message ${compactModelName} or attach PDF / OCR / speak...`
                 }
-                className="max-h-[136px] min-h-[34px] w-full resize-none bg-transparent px-1.5 py-1 text-body-regular text-text-primary placeholder:text-text-placeholder outline-none"
+                className={cx(
+                  'max-h-[136px] min-h-[34px] w-full resize-none bg-transparent px-1.5 py-1 text-body-regular text-text-primary placeholder:text-text-placeholder outline-none',
+                  (/[\u0600-\u06FF]/.test(prompt) || settings.voiceLang.startsWith('ur')) &&
+                    'font-urdu leading-[1.95]'
+                )}
               />
 
               <div className="mt-1 flex items-center justify-between gap-2 border-t border-separator-border/60 pt-1.5">

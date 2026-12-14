@@ -18,7 +18,7 @@
 - `src/workers/` — Off-thread Web Workers (`llmWorker.ts`, `wasmChatWorker.ts`, `aiWorker.ts`)
 
 ## Key Constraints
-- Follow `RULES.md`, `DESIGN.md`, and `tokens.md`.
+- Follow `RULES.md`, `AGENTS.md`, `DESIGN.md`, and `tokens.md`.
 - Preserve `base: './'` in `vite.config.ts` so relative builds work inside `/ai/` subdirectories on Apache/PHP or static CDNs.
 - Keep `tsconfig.app.json` strict flags clean (`noUnusedLocals: true`, `noUnusedParameters: true`).
-- Log major architectural decisions and verified test/benchmark results in `docs/RAW_CHAT_AND_DEV_LOG.md`.
+- **Mandatory Logging Rule:** Log EVERY raw user input / bug report plus verbose engineering fixes, decisions, and verified test/benchmark results in `docs/RAW_CHAT_AND_DEV_LOG.md` before finishing a task.

@@ -232,6 +232,10 @@ function CodeBlock({ lang, content }: { lang: string; content: string }) {
   );
 }
 
+function hasUrduOrArabicScript(text: string): boolean {
+  return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text);
+}
+
 export function FormattedMessage({
   content,
   citations,
@@ -241,20 +245,30 @@ export function FormattedMessage({
 }) {
   const [showSources, setShowSources] = useState(false);
   const blocks = parseMarkdownBlocks(content);
+  const isUrduMessage = hasUrduOrArabicScript(content);
 
   return (
-    <div className="space-y-2 text-body-regular leading-relaxed text-text-primary">
+    <div
+      lang={isUrduMessage ? 'ur' : undefined}
+      className={cx(
+        'space-y-2 text-body-regular leading-relaxed text-text-primary',
+        isUrduMessage && 'font-urdu leading-[2.05]'
+      )}
+    >
       {blocks.map((b, idx) => {
         if (b.type === 'code') {
           return <CodeBlock key={idx} lang={b.lang} content={b.content} />;
         }
         if (b.type === 'heading') {
+          const rtl = hasUrduOrArabicScript(b.text);
           return (
             <div
               key={idx}
-              dir="auto"
+              lang={rtl ? 'ur' : undefined}
+              dir={rtl ? 'rtl' : 'auto'}
               className={cx(
                 'font-semibold text-text-primary pt-1',
+                rtl && 'font-urdu text-right leading-[2.05]',
                 b.level === 1
                   ? 'text-title-2-semibold'
                   : b.level === 2
@@ -267,11 +281,16 @@ export function FormattedMessage({
           );
         }
         if (b.type === 'quote') {
+          const rtl = b.lines.some(hasUrduOrArabicScript);
           return (
             <blockquote
               key={idx}
-              dir="auto"
-              className="border-l-2 border-accent-500/70 bg-background-primary-default/60 px-3 py-1.5 text-body-2-regular text-text-secondary rounded-r-lg"
+              lang={rtl ? 'ur' : undefined}
+              dir={rtl ? 'rtl' : 'auto'}
+              className={cx(
+                'border-s-2 border-accent-500/70 bg-background-primary-default/60 px-3 py-1.5 text-body-2-regular text-text-secondary rounded-e-lg',
+                rtl && 'font-urdu text-right leading-[2.05]'
+              )}
             >
               {b.lines.map((l, j) => (
                 <div key={j}>{renderInline(l)}</div>
@@ -280,8 +299,17 @@ export function FormattedMessage({
           );
         }
         if (b.type === 'ul') {
+          const rtl = b.items.some(hasUrduOrArabicScript);
           return (
-            <ul key={idx} dir="auto" className="list-disc space-y-1 pl-5">
+            <ul
+              key={idx}
+              lang={rtl ? 'ur' : undefined}
+              dir={rtl ? 'rtl' : 'auto'}
+              className={cx(
+                'list-disc space-y-1 ps-5',
+                rtl && 'font-urdu text-right leading-[2.05]'
+              )}
+            >
               {b.items.map((item, j) => (
                 <li key={j}>{renderInline(item)}</li>
               ))}
@@ -289,8 +317,17 @@ export function FormattedMessage({
           );
         }
         if (b.type === 'ol') {
+          const rtl = b.items.some(hasUrduOrArabicScript);
           return (
-            <ol key={idx} dir="auto" className="list-decimal space-y-1 pl-5">
+            <ol
+              key={idx}
+              lang={rtl ? 'ur' : undefined}
+              dir={rtl ? 'rtl' : 'auto'}
+              className={cx(
+                'list-decimal space-y-1 ps-5',
+                rtl && 'font-urdu text-right leading-[2.05]'
+              )}
+            >
               {b.items.map((item, j) => (
                 <li key={j}>{renderInline(item)}</li>
               ))}
@@ -331,8 +368,17 @@ export function FormattedMessage({
             </div>
           );
         }
+        const rtlPara = hasUrduOrArabicScript(b.text);
         return (
-          <p key={idx} dir="auto" className="whitespace-pre-wrap break-words">
+          <p
+            key={idx}
+            lang={rtlPara ? 'ur' : undefined}
+            dir={rtlPara ? 'rtl' : 'auto'}
+            className={cx(
+              'whitespace-pre-wrap break-words',
+              rtlPara && 'font-urdu text-right leading-[2.05]'
+            )}
+          >
             {renderInline(b.text)}
           </p>
         );

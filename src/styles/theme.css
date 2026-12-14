@@ -49,9 +49,12 @@
    * defaults. The only override is the family: Inter, loaded via next/font
    * in app/layout.tsx, which exposes --font-inter to the document.
    * --------------------------------------------------------------------------*/
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif,
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto,
+               ui-sans-serif, system-ui, "Noto Naskh Arabic", sans-serif,
                "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
                "Noto Color Emoji";
+  --font-urdu: "Jameel Noori Nastaleeq", "Jameel Noori Nastaliq", "Alvi Nastaliq",
+               "Noto Nastaliq Urdu", "Noto Naskh Arabic", Tahoma, sans-serif;
 
   /* Monospace ramp for code blocks. Loaded via next/font in app/layout.tsx
    * (--font-mono-source → JetBrains Mono). Figma's spec uses IBM Plex Mono;

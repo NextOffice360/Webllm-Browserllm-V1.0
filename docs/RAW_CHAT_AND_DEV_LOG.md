@@ -48,3 +48,45 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
 - **Enterprise Layout Polish:**
   - Installed free BoardUI `accordion` (`src/components/base/accordion/accordion.tsx`), wired collapsible sections & 3-dots (`Dropdown`) contextual menus across Chat Studio, Smart Search, and Docs & OCR, made the Chat Composer `sticky bottom-0` floating, and verified `pnpm test` (`5/5` passed) and `pnpm run build` (`exit 0`).
 
+
+---
+
+## [2026-12-14 Mobile PWA, Urdu Nastaliq/Voice, Embedded Execution Trace & Governance]
+
+### Verbatim User Input
+> i installed the pwa app in mobile it is not showing some screens, chat screen just showing shell not rendering the ui, and typography is not following the android and ios standards, plz read online documentations and fix the typography for all platforms, desktop,android,mobiles,ios etc and i am talking in urdu and it transcripting in hindi rather then in native urdu pakistan, anlso typing in response in hindi text not in native urdu text noori or jamell noori font etc, audit and fix it also enhance the speed of responses,
+>
+> and in the response area the thinking icon is still static and
+> also remix icon is static i given you the mcp find better component and align the screens
+> and create todos and complete all tasks without missing any minor requirenments, and feature always. also keep loging RAW chat inputs in verbous log file always add in rules also and agents,nd
+> "Execution Trace" is out of the block instead of in the chat fram
+> 2/3 done
+> Intent Router
+> Requires LLM generation
+> 22 ms
+> Knowledge & ERP Grounding
+> 1 source(s) matched
+> 52 ms
+> Streaming Live API (kilocode)
+
+### Root Causes & Implemented Fixes
+1. **Installed Mobile PWA Blank Shell / Missing Screens (`src/app/AppShell.tsx`, `public/manifest.webmanifest`, `public/sw.js`):**
+   - `activeThreadId` initialized as `''`, leaving `ChatStudio` blank when IndexedDB startup stalled or failed on standalone mobile launch; initialized default to `'localmind-default'` with `try/catch` fallback.
+   - Wrapped all 4 tabs (`ChatStudio`, `AISearch`, `KnowledgeStudio`, `SettingsHubView`) inside `SectionErrorBoundary` so runtime exceptions display a recoverable error card instead of an empty shell.
+   - Added `pt-safe`, `min-h-0`, and `h-full min-h-0 flex-1` across `<main>` and tab wrappers to stop Android/iOS mobile viewport flex-height collapse; added `?tab=chat|search|knowledge|settings` query parsing for PWA shortcuts.
+   - Removed desktop-only `"window-controls-overlay"` from `manifest.webmanifest` (`display_override`) and bumped `CACHE_NAME` in `public/sw.js` to `'localmind-pwa-shell-v3'`.
+2. **Android Material 3 / iOS HIG / Pakistani Urdu Nastaliq Typography (`index.html`, `src/styles/theme.css`, `src/styles/globals.css`, `src/shared/ui/FormattedMessage.tsx`):**
+   - Added `Noto Nastaliq Urdu` (`400..700`) and `Noto Naskh Arabic` (`400..700`) Google Fonts `<link>` tags in `index.html`.
+   - Configured `--font-urdu` (`"Jameel Noori Nastaleeq", "Jameel Noori Nastaliq", "Alvi Nastaliq", "Noto Nastaliq Urdu", "Noto Naskh Arabic", Tahoma, sans-serif`) alongside Apple SF Pro / Android Roboto mobile stacks in `src/styles/theme.css`.
+   - Added `html { font-size: 16px; }` mobile floor (`<= 640px`), `.font-urdu` / `[lang="ur"]` (`line-height: 2.05`, `letter-spacing: 0 !important`), `.pt-safe`, and `.pb-safe` in `src/styles/globals.css`.
+   - Updated `FormattedMessage.tsx` with `hasUrduOrArabicScript()` to apply `lang="ur"`, `dir="rtl"`, `font-urdu`, and `leading-[2.05]` automatically to Urdu response blocks.
+3. **Urdu Voice Transcription & Pakistani Urdu Script Enforcement (`src/services/media/voice.ts`, `src/features/chat/ChatStudio.tsx`):**
+   - Added `containsDevanagari()` and deterministic phonetic `transliterateDevanagariToUrdu()` in `src/services/media/voice.ts` so Hindi Devanagari returned by mobile Chrome/Android SpeechRecognition is converted into Pakistani Urdu Perso-Arabic script (`آپ کیسے ہیں`) instead of Devanagari.
+   - Enforced Pakistani Urdu Perso-Arabic script rule inside `systemContent` and applied `font-urdu` + `dir="auto"` on the composer `<textarea>`.
+4. **Animated Thinking/Spinner & Inline `Execution Trace` + Speed Boost (`src/shared/ui/progress-panel.tsx`, `src/features/chat/ChatStudio.tsx`):**
+   - Replaced static local thinking copy in `progress-panel.tsx` and `ChatStudio.tsx` with official BoardUI animated `<AgentThinking variant="infinity" tone="accent" />` and orbiting `<Spinner size="sm" />` on the active assistant avatar.
+   - Moved `AgentThinking` + `ExecutionTimeline` **inside** the active assistant response card inside the scrollable thread (removing the detached trace block above the composer).
+   - Trimmed `apiMessages` context history to `previousHistory.slice(-8)` to speed up LLM prefill latency.
+5. **Governance (`AGENTS.md`, `RULES.md`, `CLAUDE.md`, `tests/core.test.ts`):**
+   - Created `AGENTS.md` and updated `RULES.md` + `CLAUDE.md` to enforce logging every raw user input and engineering log in `docs/RAW_CHAT_AND_DEV_LOG.md`.
+   - Added unit tests for `containsDevanagari` and `transliterateDevanagariToUrdu` in `tests/core.test.ts`.
