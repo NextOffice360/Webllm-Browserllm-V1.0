@@ -473,3 +473,27 @@ For Ollama/LM Studio on PC: Settings → Model Context Window = **8192 or 16384*
 - Browser: sheet rows 357x104–138; Enter repro before (silent 368MB download @0.1MB/s) vs after (prompt shown, text kept, no download); mobile 390px + desktop 1280px overflowEls=0, docScrollW == viewport.
 - Limitation: full visual pixel comparison vs user's BoardUI screenshots still needs user-side review after unlock; geometry numbers above are measured, not estimated.
 
+
+---
+
+## [2026-12-14 Visible-Features Audit: Ping Failure Root Cause, Download Retries, Storage Locations, Active States]
+
+### Verbatim User Input (summary)
+> many requirements not visible in UI, still old UI/features buggy; live cloud API ping test fails; model downloads fail after some time; tell me in which system folder downloaded files are stored. [Addendum] active state of buttons/rows/blocks not implemented — user cannot identify which feature is active/selected (no identification/color coding).
+
+### Root Causes & Fixes
+1. **Ping/connect false failures (`localServerClient.ts`, `SettingsHubView.tsx`):**
+   - Probe timeout was 7s; ping timeout 15s with zero retries and the *configured* model name (default `qwen2.5:1.5b` does not exist on cloud catalogs). Tunnel endpoints measured: models 1.9s warm, chat TTFB 3.8s — cold starts exceed both budgets.
+   - Fix: probe timeout 25s; ping discovers kind+models via probe first (respecting an explicitly configured model — regression caught by unit test and corrected), 60s chat timeout, one retry on transient 5xx/network errors. Connect handler already persisted detected kind/model/availableModels + activated chat (verified in source).
+2. **Mid-download failures (`resumableFetch.ts`):** chunks persisted to IndexedDB every 2MiB (resume+pause already worked), but ONE failed range request aborted the whole download. Fix: per-chunk retry ×3 with 600ms×attempt backoff; AbortError remains fatal (Pause still works instantly). TS definite-assignment caught + fixed.
+3. **Storage locations now visible (Settings → AI Engine & Speed → Storage Health):** new "Where downloaded files are stored" panel names per-origin locations: WebLLM Cache+IndexedDB (`webllm/model-cache`), ONNX Cache API (`transformers-cache`), GGUF Cache Storage (`lowend-ai-gguf-v1`) + IndexedDB `downloadChunks` (partials), app DB IndexedDB, settings localStorage, linked OS folder (real disk files). Verified live in UI. Browser-managed stores are per-origin (DevTools → Application shows them); only the vault folder is a user-chosen disk path.
+4. **Active/selected states (`AppShell.tsx`, `ChatStudio.tsx`, `KnowledgeBaseView.tsx`):** sidebar nav + bottom tabs: accent border/tint + indicator bar/dot + `aria-current`/`aria-pressed`; thread rows: border+tint+OPEN badge+bar; Docs rows: border+bar+OPEN badge+`aria-pressed`; all model rows: `role=radio`+`aria-checked`+stronger selected tint (checks already present). Verified live: desktop nav `aria-current="AI Chat Studio"`, 5 pressed controls, mobile bottom-tab current=1.
+
+### Verification (actual observed output)
+- `tsc -b` clean (after fixing chunkData definite-assignment); `pnpm test` 10/10 (one ping-model regression found by test → fixed to respect explicit model); `pnpm run build` exit 0, dist+deploy regenerated.
+- Browser: storage panel + quota + vault visible on AI Engine tab; active states present desktop+mobile; no overflow at 390/1280 (previous pass).
+
+### Remaining limitations
+- Downloads still depend on the CDN honoring HTTP Range + CORS; servers ignoring Range fall back to plain fetch (documented behaviour, unchanged).
+- Browser-managed caches cannot be shown as a single OS folder path — the panel now explains exactly where each store lives in DevTools terms instead of inventing a path.
+

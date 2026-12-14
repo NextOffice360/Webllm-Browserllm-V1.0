@@ -1094,21 +1094,31 @@ export default function KnowledgeBaseView({
                       onClick={() => setSelectedDocId(doc.id ?? null)}
                       role="button"
                       tabIndex={0}
+                      aria-pressed={isSelected}
+                      aria-current={isSelected ? 'true' : undefined}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') setSelectedDocId(doc.id ?? null);
                       }}
                       className={cx(
-                        'flex cursor-pointer items-start justify-between gap-2.5 rounded-2xl border p-3 transition-colors',
+                        'relative flex cursor-pointer items-start justify-between gap-2.5 rounded-2xl border p-3 transition-colors',
                         isSelected
-                          ? 'border-accent-500 bg-accent-500/10'
+                          ? 'border-accent-500 bg-accent-500/15 shadow-xs'
                           : 'border-separator-border bg-background-secondary-default hover:border-border-button-hover'
                       )}
                     >
+                      {isSelected && (
+                        <span aria-hidden className="absolute inset-y-2 start-0 w-1 rounded-full bg-accent-500" />
+                      )}
                       <div className="flex min-w-0 items-start gap-2.5">
                         <FileText className="mt-0.5 size-4.5 shrink-0 text-accent-500" />
                         <div className="min-w-0 space-y-1">
-                          <div className="truncate text-body-2-semibold text-text-primary">
-                            {doc.title}
+                          <div className="flex items-center gap-1.5 text-body-2-semibold text-text-primary">
+                            <span className="truncate">{doc.title}</span>
+                            {isSelected && (
+                              <span className="shrink-0 rounded bg-accent-500 px-1 py-px text-[10px] font-bold leading-tight text-white">
+                                OPEN
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Chip variant="caption" color={docTypeChipColor(doc.fileType)}>

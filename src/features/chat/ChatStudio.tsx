@@ -3068,11 +3068,13 @@ export default function ChatStudio({
                     key={key}
                     type="button"
                     disabled={isLoadingModel || isGenerating}
+                    role="radio"
+                    aria-checked={selected}
                     onClick={() => void handleSelectMode(key)}
                     className={cx(
-                      'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors disabled:opacity-50',
+                      'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left shadow-xs transition-colors disabled:opacity-50',
                       selected
-                        ? 'border-accent-500 bg-accent-500/12 text-text-primary'
+                        ? 'border-accent-500 bg-accent-500/15 text-text-primary'
                         : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
                     )}
                   >
@@ -3117,11 +3119,13 @@ export default function ChatStudio({
                     key={key}
                     type="button"
                     disabled={isLoadingModel || isGenerating}
+                    role="radio"
+                    aria-checked={selected}
                     onClick={() => void handleSelectMode(key)}
                     className={cx(
-                      'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors disabled:opacity-50',
+                      'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left shadow-xs transition-colors disabled:opacity-50',
                       selected
-                        ? 'border-accent-500 bg-accent-500/12 text-text-primary'
+                        ? 'border-accent-500 bg-accent-500/15 text-text-primary'
                         : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
                     )}
                   >
@@ -3384,12 +3388,14 @@ export default function ChatStudio({
                   key={key}
                   type="button"
                   disabled={isLoadingModel || isGenerating}
+                  role="radio"
+                  aria-checked={selected}
                   onClick={() => void handleSelectMode(key)}
                   aria-describedby={`model-hw-${key}`}
                   className={cx(
                     'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left shadow-xs transition-colors disabled:opacity-50',
                     selected
-                      ? 'border-accent-500 bg-accent-500/12 text-text-primary'
+                      ? 'border-accent-500 bg-accent-500/15 text-text-primary'
                       : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary'
                   )}
                 >
@@ -3444,12 +3450,14 @@ export default function ChatStudio({
                   key={key}
                   type="button"
                   disabled={isLoadingModel || isGenerating}
+                  role="radio"
+                  aria-checked={selected}
                   onClick={() => void handleSelectMode(key)}
                   aria-describedby={`model-hw-${key}`}
                   className={cx(
-                    'flex flex-col items-start rounded-2xl border p-3 text-left transition-colors disabled:opacity-50',
+                    'flex flex-col items-start rounded-2xl border p-3 text-left shadow-xs transition-colors disabled:opacity-50',
                     selected
-                      ? 'border-accent-500 bg-accent-500/12 text-text-primary'
+                      ? 'border-accent-500 bg-accent-500/15 text-text-primary'
                       : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary'
                   )}
                 >

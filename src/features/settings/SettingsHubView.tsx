@@ -1010,6 +1010,43 @@ export default function SettingsHubView({
                     </Chip>
                   ))}
                 </div>
+
+                <div className="space-y-1 border-t border-separator-border pt-2.5 text-caption-2-regular text-text-secondary">
+                  <p className="text-caption-1-semibold text-text-primary">
+                    Where downloaded files are stored (this origin: {typeof window !== 'undefined' ? window.location.origin : '—'})
+                  </p>
+                  <p>
+                    • <strong className="text-text-primary">WebGPU models (MLC):</strong> browser Cache Storage +
+                    IndexedDB <code>webllm/model-cache</code> for this origin (managed by WebLLM; survives reloads,
+                    cleared with site data).
+                  </p>
+                  <p>
+                    • <strong className="text-text-primary">CPU models (ONNX):</strong> Cache API (<code>transformers-cache</code>)
+                    for this origin.
+                  </p>
+                  <p>
+                    • <strong className="text-text-primary">Dolphin GGUF downloads:</strong> Cache Storage{' '}
+                    <code>lowend-ai-gguf-v1</code>; in-progress 2 MB chunks live in IndexedDB (<code>downloadChunks</code>)
+                    so paused downloads resume. Docs, chats and embeddings live in IndexedDB (<code>lowend-erp</code>).
+                  </p>
+                  <p>
+                    • <strong className="text-text-primary">Settings &amp; drafts:</strong> localStorage for this
+                    origin (small; includes your API key if set — never uploaded by LocalMind).
+                  </p>
+                  <p>
+                    • <strong className="text-text-primary">Linked folder vault:</strong>{' '}
+                    {vault?.linkedFolderName
+                      ? `your “${vault.linkedFolderName}” folder on disk (real files you can inspect).`
+                      : 'none linked — link one on the right to keep .gguf files as real files on your PC/phone.'}{' '}
+                    Incognito windows never share this storage with normal windows.
+                  </p>
+                </div>
+                {vault && vault.partialCount > 0 && (
+                  <p className="text-caption-2-medium text-amber-500">
+                    {vault.partialCount} incomplete download(s) are saved in IndexedDB and will resume automatically —
+                    see Chat → Studio Controls → Paused Downloads.
+                  </p>
+                )}
               </div>
 
               <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 space-y-2.5">

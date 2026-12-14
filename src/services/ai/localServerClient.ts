@@ -139,7 +139,9 @@ export async function testLocalServerConnection(
     const res = await fetch(endpoint, {
       headers,
       cache: 'no-store',
-      signal: AbortSignal.timeout(7000),
+      // Tunnel/cloud endpoints routinely need >7s for cold starts; measured
+      // models latency on the user's tunnel was ~1.9s warm, chat TTFB ~3.8s.
+      signal: AbortSignal.timeout(25000),
     });
     const latencyMs = Math.round(performance.now() - t0);
     return { res, latencyMs, kind };
@@ -436,18 +438,49 @@ export async function pingLocalServerLatency(
   settings: LocalServerSettings
 ): Promise<{ ok: boolean; ttfbMs?: number; totalMs?: number; reply?: string; error?: string }> {
   try {
+    // Discover a model the server actually offers first — pinging with a
+    // stale configured name (e.g. qwen2.5:1.5b against a cloud catalog) is
+    // the classic false-failure this fixes. Probe result also teaches the
+    // caller which kind/model to persist.
+    const probe = await testLocalServerConnection(settings);
+    if (!probe.ok) {
+      return { ok: false, error: probe.message };
+    }
+    const effective: LocalServerSettings = {
+      ...settings,
+      kind: probe.detectedKind ?? settings.kind,
+      // Respect an explicitly configured model (even if the catalog probe
+      // didn't echo it); only fall back to discovery when unset.
+      modelName: settings.modelName.trim() || probe.models[0] || settings.modelName,
+      availableModels: probe.models.length > 0 ? probe.models : settings.availableModels,
+    };
+
+    const attempt = () =>
+      streamLocalServerChat({
+        settings: effective,
+        messages: [{ role: 'user', content: 'Reply with two words: Connection OK.' }],
+        temperature: 0,
+        maxTokens: 24,
+        signal: AbortSignal.timeout(60000),
+        onToken: () => {},
+        onStats: (s) => {
+          holder.stats = s;
+        },
+      });
+
     const holder: { stats?: LocalChatStreamStats } = {};
-    const reply = await streamLocalServerChat({
-      settings,
-      messages: [{ role: 'user', content: 'Reply with two words: Connection OK.' }],
-      temperature: 0,
-      maxTokens: 24,
-      signal: AbortSignal.timeout(15000),
-      onToken: () => {},
-      onStats: (s) => {
-        holder.stats = s;
-      },
-    });
+    let reply: string;
+    try {
+      reply = await attempt();
+    } catch (firstErr) {
+      const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      // One retry for transient tunnel/upstream failures.
+      if (!/502|503|504|timed out|Timeout|fetch failed|network/i.test(msg)) {
+        throw firstErr;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      reply = await attempt();
+    }
     return {
       ok: true,
       ttfbMs: holder.stats?.ttfbMs,

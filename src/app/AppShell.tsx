@@ -527,21 +527,29 @@ function WorkspaceContent() {
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
+              aria-pressed={active}
               onClick={() => {
                 setSection(item.id);
                 setMobileMenuOpen(false);
               }}
               title={item.label}
               className={cx(
-                'flex min-h-[42px] items-center gap-2.5 rounded-xl px-3 py-2 text-body-2-semibold transition-colors duration-150',
+                'relative flex min-h-[42px] items-center gap-2.5 rounded-xl px-3 py-2 text-body-2-semibold transition-colors duration-150',
                 active
-                  ? 'bg-background-secondary-default text-text-primary shadow-xs'
-                  : 'text-text-secondary hover:bg-background-secondary-default/70 hover:text-text-primary',
+                  ? 'border border-accent-500/45 bg-accent-500/15 text-text-primary shadow-xs'
+                  : 'border border-transparent text-text-secondary hover:bg-background-secondary-default/70 hover:text-text-primary',
                 sidebarCollapsed && 'justify-center px-2'
               )}
             >
+              {active && (
+                <span aria-hidden className="absolute inset-y-2 start-0 w-1 rounded-full bg-accent-500" />
+              )}
               <Icon className={cx('size-4 shrink-0', active && 'text-accent-500')} />
               {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+              {active && !sidebarCollapsed && (
+                <span className="ms-auto size-1.5 shrink-0 rounded-full bg-accent-500" aria-hidden />
+              )}
             </button>
           );
         })}
@@ -571,15 +579,20 @@ function WorkspaceContent() {
               return (
                 <div
                   key={t.id}
+                  aria-current={isCurrent ? 'true' : undefined}
                   className={cx(
-                    'group flex min-h-[38px] items-center justify-between gap-1 rounded-xl px-2.5 py-1.5 text-body-2-medium transition-colors',
+                    'group relative flex min-h-[38px] items-center justify-between gap-1 rounded-xl border px-2.5 py-1.5 ps-3 text-body-2-medium transition-colors',
                     isCurrent
-                      ? 'bg-accent-500/15 text-text-primary'
-                      : 'text-text-secondary hover:bg-background-secondary-default hover:text-text-primary'
+                      ? 'border-accent-500/45 bg-accent-500/15 font-semibold text-text-primary shadow-xs'
+                      : 'border-transparent text-text-secondary hover:bg-background-secondary-default hover:text-text-primary'
                   )}
                 >
+                  {isCurrent && (
+                    <span aria-hidden className="absolute inset-y-1.5 start-0 w-1 rounded-full bg-accent-500" />
+                  )}
                   <button
                     type="button"
+                    aria-pressed={isCurrent}
                     onClick={() => {
                       setActiveThreadId(t.id);
                       setSection('chat');
@@ -589,6 +602,11 @@ function WorkspaceContent() {
                   >
                     {t.pinned && <RiPushpinLine className="size-3.5 shrink-0 text-accent-500" />}
                     <span className="truncate">{t.title}</span>
+                    {isCurrent && (
+                      <span className="shrink-0 rounded bg-accent-500 px-1 py-px text-[10px] font-bold leading-tight text-white">
+                        OPEN
+                      </span>
+                    )}
                   </button>
 
                   <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity lg:opacity-0 lg:group-hover:opacity-100">
@@ -1218,12 +1236,19 @@ function WorkspaceContent() {
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
+              aria-pressed={active}
               onClick={() => setSection(item.id)}
               className={cx(
-                'flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-caption-2-semibold transition-colors',
-                active ? 'text-accent-500' : 'text-text-secondary hover:text-text-primary'
+                'relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1 text-caption-2-semibold transition-colors',
+                active
+                  ? 'border-accent-500/45 bg-accent-500/15 text-accent-500'
+                  : 'border-transparent text-text-secondary hover:text-text-primary'
               )}
             >
+              {active && (
+                <span aria-hidden className="absolute inset-x-6 top-0.5 h-1 rounded-full bg-accent-500" />
+              )}
               <Icon className="size-4.5" />
               <span className="truncate">{item.shortLabel}</span>
             </button>

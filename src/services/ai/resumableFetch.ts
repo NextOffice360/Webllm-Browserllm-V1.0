@@ -275,12 +275,32 @@ export function createResumableFetch(
         const start = chunkIndex * chunkSize;
         const end = Math.min(totalBytes - 1, start + chunkSize - 1);
 
-        let chunkData: ArrayBuffer;
+        let chunkData: ArrayBuffer = new ArrayBuffer(0);
         if (chunkIndex === 0 && end === 0 && firstByteBuffer) {
           chunkData = firstByteBuffer;
         } else {
-          const res = await fetchSingleRangeChunk(origFetch, url, start, end, init);
-          chunkData = res.buffer;
+          // Per-chunk retry with backoff: one flaky range response must not
+          // abort a multi-hundred-MB download. AbortError stays fatal.
+          let lastErr: unknown = null;
+          let fetched = false;
+          for (let attempt = 0; attempt < 3 && !fetched; attempt += 1) {
+            try {
+              if (attempt > 0) {
+                await new Promise((r) => setTimeout(r, 600 * attempt));
+              }
+              const res = await fetchSingleRangeChunk(origFetch, url, start, end, init);
+              chunkData = res.buffer;
+              fetched = true;
+            } catch (err) {
+              if ((err as Error)?.name === 'AbortError') throw err;
+              lastErr = err;
+            }
+          }
+          if (!fetched) {
+            throw lastErr instanceof Error
+              ? lastErr
+              : new Error(`Chunk ${chunkIndex} failed after retries`);
+          }
         }
 
         // Persist chunk immediately so user can pause/reload/drop offline anytime
