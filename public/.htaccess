@@ -1,0 +1,40 @@
+# Universal Apache / LiteSpeed config for shared PHP hosting (copied to dist/.htaccess)
+
+<IfModule mod_mime.c>
+  AddType application/wasm .wasm
+  AddType application/javascript .js .mjs
+  AddType application/json .json
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json application/wasm
+</IfModule>
+
+# Cache static Vite hashed assets aggressively (safe because filenames contain content hashes)
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType application/wasm "access plus 30 days"
+  ExpiresByType application/javascript "access plus 30 days"
+  ExpiresByType text/css "access plus 30 days"
+</IfModule>
+
+# Enable multi-thread WebAssembly (SharedArrayBuffer) without breaking Hugging Face CORS
+<IfModule mod_headers.c>
+  Header set Cross-Origin-Opener-Policy "same-origin"
+  Header set Cross-Origin-Embedder-Policy "credentialless"
+  <FilesMatch "sw\.js$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # Do not rewrite real files, directories, or the PHP API folder
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d [OR]
+  RewriteCond %{REQUEST_URI} ^.*/php-api/
+  RewriteRule ^ - [L]
+
+  # Fallback to index.html for client-side routing if needed
+  RewriteRule ^ index.html [L]
+</IfModule>

@@ -1,0 +1,365 @@
+export type LocalServerKind = 'ollama' | 'openai-compatible';
+
+export interface LocalServerSettings {
+  enabled: boolean;
+  kind: LocalServerKind;
+  baseUrl: string;
+  modelName: string;
+  apiKey: string;
+  availableModels?: string[];
+  includeThinking?: boolean;
+}
+
+export interface LocalServerProbeResult {
+  ok: boolean;
+  models: string[];
+  detectedKind?: LocalServerKind;
+  latencyMs?: number;
+  message: string;
+}
+
+export interface LocalChatStreamStats {
+  ttfbMs: number;
+  totalMs: number;
+  chunks: number;
+  tokensPerSec: number;
+}
+
+export const ACTIVATE_LOCAL_SERVER_EVENT = 'localmind:activate-local-server';
+
+export function normalizeBaseUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+export function resolveLocalServerEndpoint(
+  rawBase: string,
+  kind: LocalServerKind,
+  route: 'models' | 'chat'
+): string {
+  const base = normalizeBaseUrl(rawBase);
+  if (kind === 'ollama') {
+    const clean = base.replace(/\/api$/i, '');
+    return route === 'models' ? `${clean}/api/tags` : `${clean}/api/chat`;
+  }
+  // Handle OpenAI-compatible URLs that already include /v1, /openai/v1, or /openai
+  const hasVersionedSuffix = /\/(v\d+(?:alpha|beta)?|openai)$/i.test(base);
+  const suffix = route === 'models' ? 'models' : 'chat/completions';
+  return hasVersionedSuffix ? `${base}/${suffix}` : `${base}/v1/${suffix}`;
+}
+
+/**
+ * Tests connectivity to a fast native local AI server (Ollama on localhost:11434,
+ * llama.cpp server, or LM Studio) so PCs without WebGPU (e.g., GT 210 + 16 GB RAM)
+ * can get 25–60 tok/s native AVX2 inference whenever available.
+ */
+export async function testLocalServerConnection(
+  settings: LocalServerSettings
+): Promise<LocalServerProbeResult> {
+  const base = normalizeBaseUrl(settings.baseUrl);
+  if (!base) {
+    return { ok: false, models: [], message: 'Enter a server URL first.' };
+  }
+
+  const headers: Record<string, string> = {};
+  if (settings.apiKey.trim()) {
+    headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+  }
+
+  const probeOnce = async (kind: LocalServerKind) => {
+    const t0 = performance.now();
+    const endpoint = resolveLocalServerEndpoint(base, kind, 'models');
+    const res = await fetch(endpoint, {
+      headers,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(7000),
+    });
+    const latencyMs = Math.round(performance.now() - t0);
+    return { res, latencyMs, kind };
+  };
+
+  try {
+    let attempt = await probeOnce(settings.kind);
+    // Auto-detect if user pasted an OpenAI-compatible URL while kind was 'ollama' or vice versa
+    if (attempt.res.status === 404) {
+      const altKind: LocalServerKind =
+        settings.kind === 'ollama' ? 'openai-compatible' : 'ollama';
+      const altAttempt = await probeOnce(altKind).catch(() => null);
+      if (altAttempt && altAttempt.res.ok) {
+        attempt = altAttempt;
+      }
+    }
+
+    if (!attempt.res.ok) {
+      return {
+        ok: false,
+        models: [],
+        latencyMs: attempt.latencyMs,
+        message: `Server responded with HTTP ${attempt.res.status} (${attempt.res.statusText}).`,
+      };
+    }
+
+    const json = (await attempt.res.json()) as {
+      models?: Array<{ name?: string; model?: string; id?: string }>;
+      data?: Array<{ id?: string; name?: string }>;
+    };
+
+    const models =
+      attempt.kind === 'ollama'
+        ? (json.models ?? []).map((m) => m.name || m.model || m.id || '').filter(Boolean)
+        : (json.data ?? json.models ?? []).map((d) => d.id || (d as { name?: string }).name || '').filter(Boolean);
+
+    return {
+      ok: true,
+      models,
+      detectedKind: attempt.kind,
+      latencyMs: attempt.latencyMs,
+      message:
+        models.length > 0
+          ? `Connected in ${attempt.latencyMs} ms! Found ${models.length} model(s): ${models.slice(0, 4).join(', ')}`
+          : `Connected to server in ${attempt.latencyMs} ms.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      message:
+        err instanceof Error
+          ? `${err.message}. For local Ollama/LM Studio, ensure CORS is enabled (e.g. OLLAMA_ORIGINS="*").`
+          : String(err),
+    };
+  }
+}
+
+export interface StreamLocalChatParams {
+  settings: LocalServerSettings;
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  temperature: number;
+  maxTokens: number;
+  signal?: AbortSignal;
+  onToken: (accumulatedText: string) => void;
+  onStats?: (stats: LocalChatStreamStats) => void;
+}
+
+interface ParsedChunkPayload {
+  message?: { content?: string; thinking?: string };
+  choices?: Array<{
+    delta?: { content?: string; reasoning_content?: string; reasoning?: string };
+    message?: { content?: string; reasoning_content?: string; reasoning?: string };
+    text?: string;
+  }>;
+  error?: { message?: string } | string;
+}
+
+function extractChunkParts(
+  parsed: ParsedChunkPayload,
+  kind: LocalServerKind
+): { content: string; thinking: string; errorMsg?: string } {
+  if (parsed.error) {
+    const errText =
+      typeof parsed.error === 'string'
+        ? parsed.error
+        : parsed.error.message || JSON.stringify(parsed.error);
+    return { content: '', thinking: '', errorMsg: errText };
+  }
+  if (kind === 'ollama') {
+    return {
+      content: parsed.message?.content ?? '',
+      thinking: parsed.message?.thinking ?? '',
+    };
+  }
+  const choice = parsed.choices?.[0];
+  return {
+    content: choice?.delta?.content ?? choice?.message?.content ?? choice?.text ?? '',
+    thinking:
+      choice?.delta?.reasoning_content ??
+      choice?.delta?.reasoning ??
+      choice?.message?.reasoning_content ??
+      choice?.message?.reasoning ??
+      '',
+  };
+}
+
+/**
+ * Streams chat completions from Ollama, LM Studio, or any OpenAI-compatible cloud API.
+ * Supports SSE (`data: ...`), NDJSON (Ollama), trailing non-newline chunks, non-streaming JSON
+ * fallbacks, and live thinking/reasoning tokens so models never appear frozen.
+ */
+export async function streamLocalServerChat({
+  settings,
+  messages,
+  temperature,
+  maxTokens,
+  signal,
+  onToken,
+  onStats,
+}: StreamLocalChatParams): Promise<string> {
+  const model = settings.modelName.trim() || 'qwen2.5:1.5b';
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream, application/x-ndjson, application/json',
+  };
+  if (settings.apiKey.trim()) {
+    headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+  }
+
+  const endpoint = resolveLocalServerEndpoint(settings.baseUrl, settings.kind, 'chat');
+  const includeThinking = settings.includeThinking !== false;
+
+  const body =
+    settings.kind === 'ollama'
+      ? {
+          model,
+          messages,
+          stream: true,
+          keep_alive: '15m',
+          options: { temperature, num_predict: maxTokens },
+        }
+      : {
+          model,
+          messages,
+          stream: true,
+          temperature,
+          max_tokens: maxTokens,
+        };
+
+  const startedAt = performance.now();
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    cache: 'no-store',
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!res.ok) {
+    throw new Error(`API HTTP ${res.status}: ${await res.text()}`);
+  }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') && !contentType.includes('ndjson')) {
+    const json = (await res.json()) as ParsedChunkPayload;
+    const parts = extractChunkParts(json, settings.kind);
+    if (parts.errorMsg) throw new Error(parts.errorMsg);
+    const totalMs = Math.max(1, Math.round(performance.now() - startedAt));
+    const reply =
+      parts.content ||
+      (includeThinking && parts.thinking ? `*Thinking:* ${parts.thinking}` : '');
+    onToken(reply);
+    onStats?.({ ttfbMs: totalMs, totalMs, chunks: 1, tokensPerSec: 0 });
+    return reply;
+  }
+
+  if (!res.body) {
+    throw new Error('Server response did not include a readable body stream.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let answerText = '';
+  let thinkingText = '';
+  let firstTokenAt: number | null = null;
+  let chunkCount = 0;
+
+  const formatCombined = () => {
+    if (!thinkingText || !includeThinking) return answerText;
+    if (!answerText) return `> *Reasoning:* ${thinkingText.trim()}`;
+    return `<details>\n<summary>Model reasoning</summary>\n\n${thinkingText.trim()}\n\n</details>\n\n${answerText}`;
+  };
+
+  const consumeLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(':')) return;
+
+    const jsonStr = line.startsWith('data:') ? line.slice(5).trim() : line;
+    if (!jsonStr || jsonStr === '[DONE]') return;
+
+    let parsed: ParsedChunkPayload;
+    try {
+      parsed = JSON.parse(jsonStr) as ParsedChunkPayload;
+    } catch {
+      // Ignore partial JSON split across chunks
+      return;
+    }
+    const parts = extractChunkParts(parsed, settings.kind);
+    if (parts.errorMsg) {
+      throw new Error(parts.errorMsg);
+    }
+    if (parts.thinking) {
+      if (firstTokenAt === null) firstTokenAt = performance.now();
+      thinkingText += parts.thinking;
+      chunkCount += 1;
+      onToken(formatCombined());
+    }
+    if (parts.content) {
+      if (firstTokenAt === null) firstTokenAt = performance.now();
+      answerText += parts.content;
+      chunkCount += 1;
+      onToken(formatCombined());
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+    for (const rawLine of lines) {
+      consumeLine(rawLine);
+    }
+  }
+
+  // Flush decoder & any remaining final chunk lacking a trailing newline
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    consumeLine(buffer);
+  }
+
+  const totalMs = Math.max(1, Math.round(performance.now() - startedAt));
+  const ttfbMs = firstTokenAt !== null ? Math.round(firstTokenAt - startedAt) : totalMs;
+  const totalSec = Math.max(totalMs / 1000, 0.01);
+  onStats?.({
+    ttfbMs,
+    totalMs,
+    chunks: chunkCount,
+    tokensPerSec: Number((chunkCount / totalSec).toFixed(1)),
+  });
+
+  return formatCombined();
+}
+
+/**
+ * Quick 1-prompt latency benchmark for Settings verification.
+ */
+export async function pingLocalServerLatency(
+  settings: LocalServerSettings
+): Promise<{ ok: boolean; ttfbMs?: number; totalMs?: number; reply?: string; error?: string }> {
+  try {
+    const holder: { stats?: LocalChatStreamStats } = {};
+    const reply = await streamLocalServerChat({
+      settings,
+      messages: [{ role: 'user', content: 'Reply with two words: Connection OK.' }],
+      temperature: 0,
+      maxTokens: 24,
+      signal: AbortSignal.timeout(15000),
+      onToken: () => {},
+      onStats: (s) => {
+        holder.stats = s;
+      },
+    });
+    return {
+      ok: true,
+      ttfbMs: holder.stats?.ttfbMs,
+      totalMs: holder.stats?.totalMs,
+      reply: reply.trim(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}

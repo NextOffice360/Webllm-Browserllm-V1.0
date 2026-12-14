@@ -1,0 +1,45 @@
+{
+  "name": "localmind-ai-studio",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build && node scripts/package-deploy.mjs",
+    "package": "node scripts/package-deploy.mjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@mlc-ai/web-llm": "^0.2.89",
+    "@remixicon/react": "^4.9.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@wllama/wllama": "^4.0.0",
+    "dexie": "^4.4.7",
+    "lucide-react": "^1.91.0",
+    "mammoth": "^1.13.1",
+    "motion": "12.42.2",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-aria-components": "^1.17.0",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
+    "tesseract.js": "^7.0.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "pnpm": {
+    "ignoredBuiltDependencies": [
+      "onnxruntime-node",
+      "protobufjs",
+      "tesseract.js"
+    ]
+  }
+}

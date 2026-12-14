@@ -1,0 +1,720 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  RiAddLine,
+  RiBookOpenLine,
+  RiChat3Line,
+  RiDeleteBinLine,
+  RiKey2Line,
+  RiLock2Line,
+  RiLogoutBoxRLine,
+  RiMenuLine,
+  RiPushpinLine,
+  RiRobot2Line,
+  RiSearchLine,
+  RiSettings4Line,
+  RiSideBarLine,
+  RiSmartphoneLine,
+  RiSparkling2Line,
+  RiUser3Line,
+} from '@remixicon/react';
+import { AppSettingsProvider } from '@/app/AppSettingsContext';
+import { AuthScreen, lockCurrentSession, LockScreenOverlay } from '@/features/auth/AuthGate';
+import ChatStudio from '@/features/chat/ChatStudio';
+import KnowledgeBaseView from '@/features/knowledge/KnowledgeBaseView';
+import SemanticSearchView from '@/features/search/SemanticSearchView';
+import SettingsHubView from '@/features/settings/SettingsHubView';
+import {
+  detectDeviceCapabilities,
+  readJSHeapStats,
+  type ActiveEngineBackend,
+  type DeviceCapabilities,
+} from '@/services/ai/models';
+import {
+  getAuthSession,
+  signOutSession,
+  updateSessionPin,
+  type AuthSession,
+} from '@/services/auth/authService';
+import {
+  createThread,
+  db,
+  deleteThread,
+  listThreads,
+  toggleThreadPin,
+  type ChatThread,
+} from '@/services/db/database';
+import {
+  detectPluginRuntimeMode,
+  notifyHostErp,
+  subscribeHostErpMessages,
+  type PluginSection,
+} from '@/services/plugin/erpBridge';
+import { triggerNativePwaInstall, usePwaStatus } from '@/services/pwa/installManager';
+import { useSwipe } from '@/shared/hooks/useSwipe';
+import { DirectionProvider } from '@/shared/ui/boardui/direction';
+import { toast, Toaster } from '@/shared/ui/boardui/toast';
+import { ThemeToggle } from '@/shared/ui/theme-toggle';
+import { cx } from '@/utils/cx';
+
+type ActiveSection = PluginSection;
+
+function WorkspaceContent() {
+  const [pluginRuntime] = useState(() => detectPluginRuntimeMode());
+  const pwa = usePwaStatus();
+
+  const [session, setSession] = useState<AuthSession | null>(() => getAuthSession());
+  const [showPinEditor, setShowPinEditor] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinMsg, setPinMsg] = useState<string | null>(null);
+
+  const [section, setSection] = useState<ActiveSection>(() => {
+    if (pluginRuntime.isEmbedded) return pluginRuntime.initialSection;
+    const saved = localStorage.getItem('browser_ai_active_section');
+    if (saved === 'chat' || saved === 'search' || saved === 'knowledge' || saved === 'settings') {
+      return saved;
+    }
+    // Migrate legacy tab keys from earlier builds cleanly
+    if (saved === 'setup' || saved === 'hardware') return 'settings';
+    return 'chat';
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => localStorage.getItem('browser_ai_sidebar_collapsed') === 'true'
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [capabilities, setCapabilities] = useState<DeviceCapabilities | null>(null);
+  const [heapStats, setHeapStats] = useState<{ usedMB: number | null; limitMB: number | null }>({
+    usedMB: null,
+    limitMB: null,
+  });
+  const [ragContext, setRagContext] = useState<string | null>(null);
+
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string>('');
+  const [threadSearch, setThreadSearch] = useState('');
+  const [knowledgeDocCount, setKnowledgeDocCount] = useState(0);
+
+  const [engineBadge, setEngineBadge] = useState<{
+    ready: boolean;
+    backend: ActiveEngineBackend | null;
+    label: string;
+  }>({ ready: false, backend: null, label: 'Idle' });
+
+  useEffect(() => {
+    localStorage.setItem('browser_ai_active_section', section);
+  }, [section]);
+
+  useEffect(() => {
+    localStorage.setItem('browser_ai_sidebar_collapsed', String(sidebarCollapsed));
+  }, [sidebarCollapsed]);
+
+  const refreshDiagnostics = useCallback(async () => {
+    const detected = await detectDeviceCapabilities();
+    setCapabilities(detected);
+    setHeapStats(readJSHeapStats());
+  }, []);
+
+  const refreshThreads = useCallback(async () => {
+    const list = await listThreads();
+    if (list.length === 0) {
+      const first = await createThread('New Chat');
+      setThreads([first]);
+      setActiveThreadId(first.id);
+      return;
+    }
+    setThreads(list);
+    setActiveThreadId((curr) => (curr && list.some((t) => t.id === curr) ? curr : list[0].id));
+  }, []);
+
+  const refreshKnowledgeCount = useCallback(async () => {
+    const count = await db.knowledgeDocs.count();
+    setKnowledgeDocCount(count);
+  }, []);
+
+  useEffect(() => {
+    void refreshDiagnostics();
+    void refreshThreads();
+    void refreshKnowledgeCount();
+    const timer = window.setInterval(() => {
+      setHeapStats(readJSHeapStats());
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [refreshDiagnostics, refreshKnowledgeCount, refreshThreads]);
+
+  // Subscribe to optional Host ERP postMessage events when embedded
+  useEffect(() => {
+    if (pluginRuntime.isEmbedded) {
+      notifyHostErp('READY', { standalone: false });
+    }
+    return subscribeHostErpMessages(pluginRuntime.hostOrigin, (msg) => {
+      if (msg.type === 'LOCALMIND_CONTEXT_PUSH' && msg.context) {
+        setRagContext(msg.context);
+        setSection('chat');
+        toast.info('Context received from ERP');
+      } else if (msg.type === 'LOCALMIND_OPEN_TAB' && msg.section) {
+        setSection(msg.section);
+      } else if (msg.type === 'LOCALMIND_ASK' && msg.prompt) {
+        setRagContext((prev) => prev ?? null);
+        setSection('chat');
+      }
+    });
+  }, [pluginRuntime.hostOrigin, pluginRuntime.isEmbedded]);
+
+  const mainSwipeHandlers = useSwipe({
+    disabled: mobileMenuOpen,
+    threshold: 58,
+    onSwipeRight: () => {
+      if (window.innerWidth < 1024) {
+        setMobileMenuOpen(true);
+      }
+    },
+  });
+
+  const drawerSwipeHandlers = useSwipe({
+    disabled: !mobileMenuOpen,
+    threshold: 48,
+    onSwipeLeft: () => setMobileMenuOpen(false),
+  });
+
+  if (!session) {
+    return <AuthScreen onSessionChange={(s) => setSession(s)} />;
+  }
+
+  const handleNewChat = async () => {
+    const created = await createThread('New Chat');
+    await refreshThreads();
+    setActiveThreadId(created.id);
+    setSection('chat');
+    setMobileMenuOpen(false);
+  };
+
+  const handleDeleteThread = async (id: string) => {
+    await deleteThread(id);
+    await refreshThreads();
+  };
+
+  const handleSendSearchToChat = async (summary: string) => {
+    setRagContext(summary);
+    if (!activeThreadId) {
+      const t = await createThread('Catalog Inquiry');
+      setActiveThreadId(t.id);
+      await refreshThreads();
+    }
+    setSection('chat');
+  };
+
+  const handleLock = () => {
+    const locked = lockCurrentSession();
+    if (locked) setSession(locked);
+    setMobileMenuOpen(false);
+  };
+
+  const handleInstallApp = async () => {
+    const outcome = await triggerNativePwaInstall();
+    if (outcome === 'accepted') {
+      toast.success('LocalMind installed!');
+    } else if (outcome === 'unavailable') {
+      toast.info(
+        pwa.platform === 'ios' ? 'Install on iPhone / iPad' : 'Install via Browser Menu',
+        {
+          description:
+            pwa.platform === 'ios'
+              ? 'Tap Safari Share (⎋) then choose "Add to Home Screen".'
+              : !pwa.isSecureContext
+                ? 'PWA install requires HTTPS or localhost.'
+                : 'Open Chrome menu (⋮) -> Install app.',
+        }
+      );
+    }
+  };
+
+  const handleSavePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await updateSessionPin(pinInput);
+    if (res.ok && res.session) {
+      setSession(res.session);
+      setPinInput('');
+      setPinMsg('Quick PIN updated!');
+      window.setTimeout(() => {
+        setPinMsg(null);
+        setShowPinEditor(false);
+      }, 1000);
+    } else {
+      setPinMsg(res.error ?? 'Invalid PIN.');
+    }
+  };
+
+  const activeThread = threads.find((t) => t.id === activeThreadId);
+  const filteredThreads = threads.filter((t) =>
+    t.title.toLowerCase().includes(threadSearch.trim().toLowerCase())
+  );
+
+  const navItems: Array<{
+    id: ActiveSection;
+    label: string;
+    shortLabel: string;
+    icon: typeof RiChat3Line;
+  }> = [
+    { id: 'chat', label: 'AI Chat Studio', shortLabel: 'Chat', icon: RiChat3Line },
+    { id: 'search', label: 'Smart Search', shortLabel: 'Search', icon: RiSearchLine },
+    { id: 'knowledge', label: 'Docs & OCR', shortLabel: 'Docs', icon: RiBookOpenLine },
+    { id: 'settings', label: 'Settings & Setup', shortLabel: 'Settings', icon: RiSettings4Line },
+  ];
+
+  const showInstallPill = !pwa.isStandalone && (pwa.canPromptInstall || pwa.platform === 'ios');
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col gap-3 p-3">
+      {/* Brand + Collapse */}
+      <div className="flex items-center justify-between gap-2 px-1">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 text-text-white shadow-nav-selected">
+            <RiSparkling2Line className="size-4" />
+          </span>
+          {!sidebarCollapsed && (
+            <div className="min-w-0">
+              <div className="truncate text-body-semibold text-text-primary">LocalMind AI</div>
+              <div className="truncate text-caption-2-medium text-text-secondary">
+                {pluginRuntime.isEmbedded ? 'ERP Copilot Plugin' : 'Standalone · Voice · OCR'}
+              </div>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed((v) => !v)}
+          className="hidden min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-1.5 text-text-secondary hover:bg-background-secondary-default hover:text-text-primary lg:inline-flex"
+          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          <RiSideBarLine className="size-4" />
+        </button>
+      </div>
+
+      {/* New Chat Button */}
+      <button
+        type="button"
+        onClick={() => void handleNewChat()}
+        className={cx(
+          'inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 py-2 text-body-2-semibold text-text-white shadow-nav-selected transition hover:brightness-[1.06]',
+          sidebarCollapsed ? 'px-2' : 'px-3'
+        )}
+      >
+        <RiAddLine className="size-4 shrink-0" />
+        {!sidebarCollapsed && <span>New Chat</span>}
+      </button>
+
+      {/* Primary Navigation */}
+      <nav className="flex flex-col gap-1" aria-label="Workspace navigation">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setSection(item.id);
+                setMobileMenuOpen(false);
+              }}
+              title={item.label}
+              className={cx(
+                'flex min-h-[42px] items-center gap-2.5 rounded-xl px-3 py-2 text-body-2-semibold transition-colors duration-150',
+                active
+                  ? 'bg-background-secondary-default text-text-primary shadow-xs'
+                  : 'text-text-secondary hover:bg-background-secondary-default/70 hover:text-text-primary',
+                sidebarCollapsed && 'justify-center px-2'
+              )}
+            >
+              <Icon className={cx('size-4 shrink-0', active && 'text-accent-500')} />
+              {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Persistent Thread History */}
+      {!sidebarCollapsed && (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 border-t border-separator-border pt-3">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-caption-2-semibold uppercase tracking-wider text-text-secondary">
+              Recent Chats
+            </span>
+            <span className="text-caption-2-semibold text-text-secondary">{threads.length}</span>
+          </div>
+
+          <input
+            type="text"
+            value={threadSearch}
+            onChange={(e) => setThreadSearch(e.target.value)}
+            placeholder="Filter threads..."
+            className="min-h-[38px] rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-body-2-regular text-text-primary placeholder:text-text-placeholder outline-none focus:ring-2 focus:ring-border-focus-ring"
+          />
+
+          <div className="flex-1 space-y-1 overflow-y-auto pr-0.5">
+            {filteredThreads.map((t) => {
+              const isCurrent = t.id === activeThreadId && section === 'chat';
+              return (
+                <div
+                  key={t.id}
+                  className={cx(
+                    'group flex min-h-[38px] items-center justify-between gap-1 rounded-xl px-2.5 py-1.5 text-body-2-medium transition-colors',
+                    isCurrent
+                      ? 'bg-accent-500/15 text-text-primary'
+                      : 'text-text-secondary hover:bg-background-secondary-default hover:text-text-primary'
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveThreadId(t.id);
+                      setSection('chat');
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  >
+                    {t.pinned && <RiPushpinLine className="size-3.5 shrink-0 text-accent-500" />}
+                    <span className="truncate">{t.title}</span>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity lg:opacity-0 lg:group-hover:opacity-100">
+                    <button
+                      type="button"
+                      title={t.pinned ? 'Unpin' : 'Pin chat'}
+                      onClick={() => void toggleThreadPin(t.id).then(refreshThreads)}
+                      className="rounded p-1 text-text-secondary hover:text-text-primary"
+                    >
+                      <RiPushpinLine className="size-3.5" />
+                    </button>
+                    {threads.length > 1 && (
+                      <button
+                        type="button"
+                        title="Delete chat"
+                        onClick={() => void handleDeleteThread(t.id)}
+                        className="rounded p-1 text-text-secondary hover:text-red-500"
+                      >
+                        <RiDeleteBinLine className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Footer: PWA Install, Engine Badge, Account Lock, Theme */}
+      <div className="mt-auto flex flex-col gap-2 border-t border-separator-border pt-3">
+        {!sidebarCollapsed && showInstallPill && (
+          <button
+            type="button"
+            onClick={() => void handleInstallApp()}
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2.5 py-2 text-caption-1-semibold text-accent-500 hover:bg-accent-500/20"
+          >
+            <RiSmartphoneLine className="size-4" />
+            <span>Install Native App</span>
+          </button>
+        )}
+
+        {!sidebarCollapsed && (
+          <>
+            <div className="flex items-center justify-between rounded-xl border border-separator-border bg-background-secondary-default px-2.5 py-2 text-caption-1-medium">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={cx(
+                    'size-2.5 shrink-0 rounded-full',
+                    engineBadge.ready
+                      ? 'bg-emerald-500'
+                      : capabilities?.webgpuAvailable
+                        ? 'bg-accent-500'
+                        : 'bg-amber-500'
+                  )}
+                />
+                <span className="truncate text-text-primary">
+                  {engineBadge.ready
+                    ? `${engineBadge.label}`
+                    : capabilities?.crossOriginIsolated
+                      ? `CPU Multi-Thread (${capabilities.recommendedCpuThreads}T)`
+                      : capabilities?.webgpuAvailable
+                        ? 'WebGPU Ready'
+                        : 'CPU / GGUF Mode'}
+                </span>
+              </div>
+              <RiRobot2Line className="size-4 shrink-0 text-text-secondary" />
+            </div>
+
+            <div className="rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-500/15 text-accent-500">
+                    <RiUser3Line className="size-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-caption-1-semibold text-text-primary">
+                      {session.name}
+                    </div>
+                    <div className="truncate text-caption-2-medium text-text-secondary">
+                      {session.isDemo ? 'Demo Account' : session.role}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowPinEditor((v) => !v)}
+                    title="Set Quick Unlock PIN"
+                    className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
+                  >
+                    <RiKey2Line className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLock}
+                    title="Lock Screen"
+                    className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-text-primary"
+                  >
+                    <RiLock2Line className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      signOutSession();
+                      setSession(null);
+                    }}
+                    title="Sign Out"
+                    className="rounded-lg p-1.5 text-text-secondary hover:bg-background-primary-hover hover:text-red-500"
+                  >
+                    <RiLogoutBoxRLine className="size-4" />
+                  </button>
+                </div>
+              </div>
+
+              {showPinEditor && (
+                <form onSubmit={(e) => void handleSavePin(e)} className="mt-2 flex flex-col gap-1.5">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      pattern="\d{4,6}"
+                      required
+                      value={pinInput}
+                      onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="4–6 digit PIN"
+                      className="min-w-0 flex-1 rounded-lg border border-border-button-default bg-background-primary-default px-2.5 py-1 text-caption-1-regular text-text-primary outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-accent-500 px-2.5 py-1 text-caption-1-semibold text-text-white"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  {pinMsg && <span className="text-caption-2-medium text-text-secondary">{pinMsg}</span>}
+                </form>
+              )}
+            </div>
+          </>
+        )}
+
+        <div className={cx('flex items-center gap-1', sidebarCollapsed ? 'flex-col' : 'justify-between')}>
+          {sidebarCollapsed ? (
+            <button
+              type="button"
+              onClick={handleLock}
+              title="Lock Screen"
+              className="rounded-xl border border-border-button-default bg-background-primary-default p-2 text-text-secondary hover:text-text-primary"
+            >
+              <RiLock2Line className="size-4" />
+            </button>
+          ) : (
+            <span className="text-caption-1-medium text-text-secondary">Theme</span>
+          )}
+          <ThemeToggle className={sidebarCollapsed ? 'px-2' : ''} />
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background-full p-2 sm:p-3 lg:flex-row lg:gap-3">
+      <LockScreenOverlay session={session} onSessionChange={(s) => setSession(s)} />
+
+      {/* Desktop Floating Sidebar (hidden automatically in compact ?embed=1 widget mode unless lg) */}
+      {!pluginRuntime.isEmbedded && (
+        <aside
+          className={cx(
+            'hidden h-full shrink-0 rounded-2xl border border-border-button-default bg-background-primary-default shadow-sidebar transition-all duration-200 lg:block',
+            sidebarCollapsed ? 'w-16' : 'w-72'
+          )}
+        >
+          {sidebarContent}
+        </aside>
+      )}
+
+      {/* Mobile Off-Canvas Drawer Backdrop (supports swipe-left to close) */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/65 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside
+            {...drawerSwipeHandlers}
+            className="pb-safe relative z-10 h-full w-[82vw] max-w-[320px] border-r border-border-button-default bg-background-primary-default shadow-2xl"
+          >
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area (supports swipe-right to open drawer on mobile) */}
+      <div
+        {...mainSwipeHandlers}
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden"
+      >
+        {/* Mobile Native PWA Top Header */}
+        <header className="flex min-h-[48px] shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-2.5 py-1.5 shadow-card lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open navigation & chats drawer"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1 text-caption-1-semibold text-text-primary"
+          >
+            <RiMenuLine className="size-4" />
+            <span>Menu</span>
+          </button>
+
+          <span className="truncate text-body-2-semibold text-text-primary">
+            {section === 'chat'
+              ? activeThread?.title || 'LocalMind Chat'
+              : navItems.find((n) => n.id === section)?.label}
+          </span>
+
+          <div className="flex items-center gap-1">
+            {showInstallPill && (
+              <button
+                type="button"
+                onClick={() => void handleInstallApp()}
+                aria-label="Install app"
+                title="Install Native PWA App"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2 py-1 text-caption-2-semibold text-accent-500"
+              >
+                <RiSmartphoneLine className="size-3.5" />
+                <span>Install</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLock}
+              aria-label="Lock workspace"
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary"
+            >
+              <RiLock2Line className="size-4" />
+            </button>
+            <ThemeToggle />
+          </div>
+        </header>
+
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className={section === 'chat' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+            {activeThreadId && (
+              <ChatStudio
+                capabilities={capabilities}
+                activeThreadId={activeThreadId}
+                activeThreadTitle={activeThread?.title ?? 'Chat'}
+                ragContext={ragContext}
+                knowledgeDocCount={knowledgeDocCount}
+                onClearRagContext={() => setRagContext(null)}
+                onThreadsUpdated={() => void refreshThreads()}
+                onKnowledgeUpdated={() => void refreshKnowledgeCount()}
+                onOpenKnowledgeBase={() => setSection('knowledge')}
+                onNewChat={() => void handleNewChat()}
+                onEngineStatusChange={setEngineBadge}
+              />
+            )}
+          </div>
+
+          <div
+            className={
+              section === 'search'
+                ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
+                : 'hidden'
+            }
+          >
+            <SemanticSearchView
+              preferWebGPU={capabilities?.webgpuAvailable ?? true}
+              onUseResultsInChat={(s) => void handleSendSearchToChat(s)}
+              onOpenSetupWizard={() => setSection('settings')}
+            />
+          </div>
+
+          <div
+            className={
+              section === 'knowledge'
+                ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
+                : 'hidden'
+            }
+          >
+            <KnowledgeBaseView
+              preferWebGPU={capabilities?.webgpuAvailable ?? true}
+              onUseContextInChat={(s) => void handleSendSearchToChat(s)}
+              onKnowledgeUpdated={() => void refreshKnowledgeCount()}
+            />
+          </div>
+
+          <div
+            className={
+              section === 'settings'
+                ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-0.5'
+                : 'hidden'
+            }
+          >
+            <SettingsHubView
+              capabilities={capabilities}
+              heapStats={heapStats}
+              onRefreshDiagnostics={() => void refreshDiagnostics()}
+              onSyncMariaDB={() => setSection('search')}
+              onOpenChat={() => setSection('chat')}
+            />
+          </div>
+        </main>
+      </div>
+
+      {/* Native Mobile PWA Bottom Tab Bar (4 clean top-level tabs inside 100dvh flex shell) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="pb-safe -mx-2 -mb-2 mt-1.5 grid shrink-0 grid-cols-4 border-t border-border-button-default bg-background-primary-default/95 px-1 pt-1 backdrop-blur-md sm:-mx-3 sm:-mb-3 lg:hidden"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSection(item.id)}
+              className={cx(
+                'flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-caption-2-semibold transition-colors',
+                active ? 'text-accent-500' : 'text-text-secondary hover:text-text-primary'
+              )}
+            >
+              <Icon className="size-4.5" />
+              <span className="truncate">{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
+
+export default function AppShell() {
+  return (
+    <DirectionProvider locale="en">
+      <AppSettingsProvider>
+        <WorkspaceContent />
+        <Toaster position="bottom-end" />
+      </AppSettingsProvider>
+    </DirectionProvider>
+  );
+}
