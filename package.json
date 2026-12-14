@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --experimental-strip-types --test tests/core.test.ts",
     "build": "tsc -b && vite build && node scripts/package-deploy.mjs",
     "package": "node scripts/package-deploy.mjs",
     "preview": "vite preview"

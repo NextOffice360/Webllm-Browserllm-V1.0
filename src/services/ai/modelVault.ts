@@ -30,6 +30,8 @@ export interface VaultInventory {
   linkedFolderName: string | null;
   folderPermissionNeeded: boolean;
   folderFiles: FolderGgufFile[];
+  opfsSupported: boolean;
+  opfsEntries: string[];
   storage: StorageHealthInfo;
 }
 
@@ -204,18 +206,41 @@ async function scanTransformersOnnxCache(): Promise<ChatModelKey[]> {
   }
 }
 
+async function scanOpfsStorage(): Promise<{ supported: boolean; entries: string[] }> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) {
+      return { supported: false, entries: [] };
+    }
+    const root = await navigator.storage.getDirectory();
+    const entries: string[] = [];
+    const iterable = root as unknown as {
+      entries?: () => AsyncIterable<[string, FileSystemHandle]>;
+    };
+    if (iterable.entries) {
+      for await (const [name] of iterable.entries()) {
+        entries.push(name);
+        if (entries.length >= 24) break;
+      }
+    }
+    return { supported: true, entries };
+  } catch {
+    return { supported: false, entries: [] };
+  }
+}
+
 /**
  * Detects ALL models currently persisted on this device across WebLLM,
  * Transformers.js CPU ONNX cache, Dolphin GGUF Cache API, IndexedDB partial chunks,
- * and any linked Local Disk Folder.
+ * OPFS directories, and any linked Local Disk Folder.
  */
 export async function scanVaultInventory(shaderF16 = true): Promise<VaultInventory> {
-  const [storage, cachedOnnxKeys, cachedGgufUrls, partial, folder] = await Promise.all([
+  const [storage, cachedOnnxKeys, cachedGgufUrls, partial, folder, opfs] = await Promise.all([
     getStorageHealthInfo(),
     scanTransformersOnnxCache(),
     getCachedGgufUrls(),
     listPartialDownloads(),
     readFolderGgufFiles(),
+    scanOpfsStorage(),
   ]);
 
   const cachedWebLLMKeys: ChatModelKey[] = [];
@@ -238,6 +263,8 @@ export async function scanVaultInventory(shaderF16 = true): Promise<VaultInvento
     linkedFolderName: folder.linkedFolderName,
     folderPermissionNeeded: folder.folderPermissionNeeded,
     folderFiles: folder.folderFiles,
+    opfsSupported: opfs.supported,
+    opfsEntries: opfs.entries,
     storage,
   };
 }

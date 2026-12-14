@@ -1,4 +1,4 @@
-const CACHE_NAME = 'localmind-pwa-shell-v1';
+const CACHE_NAME = 'localmind-pwa-shell-v2';
 const APP_SHELL_FILES = [
   './',
   './index.html',
@@ -40,9 +40,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Never intercept cross-origin model CDN Range downloads or PHP API calls
+  // Never intercept cross-origin model CDN Range downloads, Vite HMR, or PHP API calls
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.includes('php-api/')) return;
+  if (url.pathname.includes('php-api/') || url.pathname.includes('/@')) return;
   if (req.headers.has('range')) return;
 
   // Navigation requests: network first with cached index.html offline fallback
@@ -56,7 +56,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin built assets: cache-first with background refresh
+  // Same-origin built assets: cache-first with background refresh & safe offline fallback
   event.respondWith(
     caches.match(req).then((cached) => {
       const networkFetch = fetch(req)
@@ -67,7 +67,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(() => cached || Response.error());
       return cached || networkFetch;
     })
   );

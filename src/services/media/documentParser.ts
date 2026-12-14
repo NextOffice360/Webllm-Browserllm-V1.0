@@ -2,6 +2,7 @@ import mammoth from 'mammoth';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import * as XLSX from 'xlsx';
+import type { ParsedDocumentMeta, ParsedPageMeta } from '@/core/schemas';
 
 // Bundle the pdf.js worker locally with Vite so PDFs work offline & under strict CSP/COEP
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -11,7 +12,7 @@ export interface ParsedChunkInput {
   index: number;
 }
 
-export type OcrLanguagePreset = 'eng' | 'urd' | 'eng+urd';
+export type OcrLanguagePreset = 'eng' | 'urd' | 'ara' | 'eng+urd' | 'eng+urd+ara';
 
 export interface ParseFileOptions {
   ocrLang?: OcrLanguagePreset;
@@ -46,12 +47,12 @@ const ACCEPTED_TEXT_EXTENSIONS = new Set([
   'conf',
 ]);
 
-const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif']);
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff']);
 const WORD_EXTENSIONS = new Set(['docx']);
 const EXCEL_EXTENSIONS = new Set(['xlsx', 'xls', 'ods']);
 
 export const ALL_SUPPORTED_DOCUMENT_ACCEPT =
-  '.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.log,.html,.htm,.xml,.sql,.php,.js,.jsx,.ts,.tsx,.py,.css,.yml,.yaml,.pdf,.docx,.xlsx,.xls,.ods,.png,.jpg,.jpeg,.webp,.bmp';
+  '.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.log,.html,.htm,.xml,.sql,.php,.js,.jsx,.ts,.tsx,.py,.css,.yml,.yaml,.pdf,.docx,.xlsx,.xls,.ods,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff';
 
 function getFileExtension(name: string): string {
   return name.split('.').pop()?.toLowerCase() ?? '';
@@ -79,20 +80,27 @@ export function isSupportedDocumentFile(file: File): boolean {
   return ACCEPTED_TEXT_EXTENSIONS.has(ext);
 }
 
-async function runTesseractOcr(
-  input: Blob | HTMLCanvasElement,
+async function createOcrWorker(
   ocrLang: OcrLanguagePreset,
   onStatus?: (message: string) => void
-): Promise<string> {
-  onStatus?.(`Running OCR (${ocrLang.toUpperCase()})...`);
+) {
+  onStatus?.(`Initializing OCR (${ocrLang.toUpperCase()})...`);
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker(ocrLang, 1, {
+  return createWorker(ocrLang, 1, {
     logger: (m) => {
       if (m.status === 'recognizing text' && typeof m.progress === 'number') {
         onStatus?.(`OCR (${ocrLang}): ${Math.round(m.progress * 100)}%`);
       }
     },
   });
+}
+
+async function runTesseractOcr(
+  input: Blob | HTMLCanvasElement,
+  ocrLang: OcrLanguagePreset,
+  onStatus?: (message: string) => void
+): Promise<string> {
+  const worker = await createOcrWorker(ocrLang, onStatus);
   try {
     const result = await worker.recognize(input);
     return (result.data.text ?? '').trim();
@@ -104,41 +112,57 @@ async function runTesseractOcr(
 async function extractPdfTextWithOcrFallback(
   file: File,
   options?: ParseFileOptions
-): Promise<string> {
+): Promise<{ text: string; pageCount: number; ocrUsed: boolean; pages: ParsedPageMeta[] }> {
   const ocrLang = options?.ocrLang ?? 'eng+urd';
   options?.onStatus?.(`Reading PDF pages from "${file.name}"...`);
 
   const buffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
   const pageTexts: string[] = [];
+  const pages: ParsedPageMeta[] = [];
+  let ocrUsed = false;
+  let sharedOcrWorker: Awaited<ReturnType<typeof createOcrWorker>> | null = null;
 
-  for (let p = 1; p <= pdf.numPages; p += 1) {
-    const page = await pdf.getPage(p);
-    const content = await page.getTextContent();
-    const nativeText = content.items
-      .map((item) => ('str' in item ? item.str : ''))
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+  try {
+    for (let p = 1; p <= pdf.numPages; p += 1) {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+      const nativeText = content.items
+        .map((item) => ('str' in item ? item.str : ''))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 
-    if (nativeText.length >= 25) {
-      pageTexts.push(`[Page ${p}]\n${nativeText}`);
-      continue;
-    }
-
-    // Scanned/image-only PDF page -> render onto canvas and run local OCR
-    options?.onStatus?.(`Scanned PDF page ${p}/${pdf.numPages} — running OCR...`);
-    const viewport = page.getViewport({ scale: 1.8 });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-      const ocrText = await runTesseractOcr(canvas, ocrLang, options?.onStatus);
-      if (ocrText) {
-        pageTexts.push(`[Page ${p} OCR]\n${ocrText}`);
+      if (nativeText.length >= 25) {
+        pageTexts.push(`[Page ${p}]\n${nativeText}`);
+        pages.push({ page: p, charCount: nativeText.length, ocrUsed: false });
+        continue;
       }
+
+      // Scanned/image-only PDF page -> render onto canvas and reuse ONE Tesseract worker across all pages
+      options?.onStatus?.(`Scanned PDF page ${p}/${pdf.numPages} — running OCR...`);
+      const viewport = page.getViewport({ scale: 1.8 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+        if (!sharedOcrWorker) {
+          sharedOcrWorker = await createOcrWorker(ocrLang, options?.onStatus);
+        }
+        const ocrRes = await sharedOcrWorker.recognize(canvas);
+        const ocrText = (ocrRes.data.text ?? '').trim();
+        if (ocrText) {
+          ocrUsed = true;
+          pageTexts.push(`[Page ${p} OCR]\n${ocrText}`);
+          pages.push({ page: p, charCount: ocrText.length, ocrUsed: true });
+        }
+      }
+    }
+  } finally {
+    if (sharedOcrWorker) {
+      await sharedOcrWorker.terminate().catch(() => {});
     }
   }
 
@@ -146,7 +170,7 @@ async function extractPdfTextWithOcrFallback(
   if (!combined) {
     throw new Error(`No readable text or scanned characters found inside "${file.name}".`);
   }
-  return combined;
+  return { text: combined, pageCount: pdf.numPages, ocrUsed, pages };
 }
 
 async function extractSpreadsheetText(file: File): Promise<string> {
@@ -164,53 +188,83 @@ async function extractSpreadsheetText(file: File): Promise<string> {
   return parts.join('\n\n').trim();
 }
 
+export async function readUploadedFileDetailed(
+  file: File,
+  options?: ParseFileOptions
+): Promise<{ text: string; meta: ParsedDocumentMeta }> {
+  const t0 = performance.now();
+  if (!isSupportedDocumentFile(file)) {
+    throw new Error(
+      `Unsupported file "${file.name}". Supported: PDF, Word (.docx), Excel (.xlsx/.xls), Images (PNG/JPG/WebP/TIFF OCR), CSV, JSON, Markdown, and text/code.`
+    );
+  }
+
+  const ext = getFileExtension(file.name);
+  const ocrLang = options?.ocrLang ?? 'eng+urd';
+  let text = '';
+  let pageCount = 1;
+  let ocrUsed = false;
+  let pages: ParsedPageMeta[] | undefined;
+
+  if (isImageFile(file)) {
+    text = await runTesseractOcr(file, ocrLang, options?.onStatus);
+    if (!text) {
+      throw new Error(`OCR did not detect readable text inside "${file.name}".`);
+    }
+    ocrUsed = true;
+    pages = [{ page: 1, charCount: text.length, ocrUsed: true }];
+  } else if (ext === 'pdf' || file.type === 'application/pdf') {
+    const pdfRes = await extractPdfTextWithOcrFallback(file, options);
+    text = pdfRes.text;
+    pageCount = pdfRes.pageCount;
+    ocrUsed = pdfRes.ocrUsed;
+    pages = pdfRes.pages;
+  } else if (WORD_EXTENSIONS.has(ext)) {
+    options?.onStatus?.(`Extracting text from Word document "${file.name}"...`);
+    const buf = await file.arrayBuffer();
+    const res = await mammoth.extractRawText({ arrayBuffer: buf });
+    text = (res.value ?? '').trim();
+  } else if (EXCEL_EXTENSIONS.has(ext)) {
+    options?.onStatus?.(`Parsing Excel workbook "${file.name}"...`);
+    text = await extractSpreadsheetText(file);
+  } else {
+    const raw = await file.text();
+    if (ext === 'html' || ext === 'htm') {
+      const doc = new DOMParser().parseFromString(raw, 'text/html');
+      text = (doc.body?.textContent ?? raw).replace(/\s+\n/g, '\n').trim();
+    } else {
+      text = raw.trim();
+    }
+  }
+
+  const wordCount = text ? text.split(/\s+/).filter(Boolean).length : 0;
+  return {
+    text,
+    meta: {
+      fileName: file.name,
+      ext: ext.toUpperCase() || 'TEXT',
+      sizeBytes: file.size,
+      pageCount,
+      wordCount,
+      ocrUsed,
+      ocrLang: ocrUsed ? ocrLang : undefined,
+      durationMs: Math.round(performance.now() - t0),
+      pages,
+    },
+  };
+}
+
 /**
  * Universal client-side document & OCR extractor. Supports plain text, code,
  * HTML, CSV, JSON, PDFs (both selectable text & scanned pages), Word (.docx),
- * Excel (.xlsx/.xls), and Images/Camera snapshots (English + Urdu OCR).
+ * Excel (.xlsx/.xls), and Images/Camera snapshots (English + Urdu/Arabic OCR).
  */
 export async function readUploadedFileAsText(
   file: File,
   options?: ParseFileOptions
 ): Promise<string> {
-  if (!isSupportedDocumentFile(file)) {
-    throw new Error(
-      `Unsupported file "${file.name}". Supported: PDF, Word (.docx), Excel (.xlsx/.xls), Images (PNG/JPG/WebP OCR), CSV, JSON, Markdown, and text/code.`
-    );
-  }
-
-  const ext = getFileExtension(file.name);
-
-  if (isImageFile(file)) {
-    const text = await runTesseractOcr(file, options?.ocrLang ?? 'eng+urd', options?.onStatus);
-    if (!text) {
-      throw new Error(`OCR did not detect readable text inside "${file.name}".`);
-    }
-    return text;
-  }
-
-  if (ext === 'pdf' || file.type === 'application/pdf') {
-    return extractPdfTextWithOcrFallback(file, options);
-  }
-
-  if (WORD_EXTENSIONS.has(ext)) {
-    options?.onStatus?.(`Extracting text from Word document "${file.name}"...`);
-    const buf = await file.arrayBuffer();
-    const res = await mammoth.extractRawText({ arrayBuffer: buf });
-    return (res.value ?? '').trim();
-  }
-
-  if (EXCEL_EXTENSIONS.has(ext)) {
-    options?.onStatus?.(`Parsing Excel workbook "${file.name}"...`);
-    return extractSpreadsheetText(file);
-  }
-
-  const raw = await file.text();
-  if (ext === 'html' || ext === 'htm') {
-    const doc = new DOMParser().parseFromString(raw, 'text/html');
-    return (doc.body?.textContent ?? raw).replace(/\s+\n/g, '\n').trim();
-  }
-  return raw.trim();
+  const res = await readUploadedFileDetailed(file, options);
+  return res.text;
 }
 
 export function chunkText(text: string, maxChars = 650, overlap = 90): ParsedChunkInput[] {
