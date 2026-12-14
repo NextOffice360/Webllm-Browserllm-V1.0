@@ -20,8 +20,9 @@ import {
   RiSparkling2Line,
   RiUser3Line,
 } from '@remixicon/react';
-import { AppSettingsProvider } from '@/app/AppSettingsContext';
+import { AppSettingsProvider, useAppSettings } from '@/app/AppSettingsContext';
 import { GlobalCommandPalette } from '@/components/application/enterprise/GlobalCommandPalette';
+import { ResourceMonitorBar } from '@/components/application/enterprise/ResourceMonitorBar';
 import { StageBenchmarkBars } from '@/components/application/enterprise/StageBenchmarkBars';
 import {
   NotificationCenter,
@@ -30,6 +31,7 @@ import {
 import { Chip } from '@/components/base/badges/chip';
 import { Drawer, DrawerBody, DrawerHeader } from '@/components/base/drawer/drawer';
 import { Kbd } from '@/components/base/kbd/kbd';
+import { Modal, ModalBody, ModalFooter, ModalHeader } from '@/components/base/modal/modal';
 import { DirectionProvider as BoardUiDirectionProvider } from '@/components/foundations/direction/direction';
 import { AuthScreen, lockCurrentSession, LockScreenOverlay } from '@/features/auth/AuthGate';
 import ChatStudio from '@/features/chat/ChatStudio';
@@ -72,8 +74,10 @@ import { cx } from '@/utils/cx';
 type ActiveSection = PluginSection;
 
 function WorkspaceContent() {
+  const { settings, updateSettings } = useAppSettings();
   const [pluginRuntime] = useState(() => detectPluginRuntimeMode());
   const pwa = usePwaStatus();
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
 
   const [session, setSession] = useState<AuthSession | null>(() => getAuthSession());
   const [showPinEditor, setShowPinEditor] = useState(false);
@@ -287,19 +291,9 @@ function WorkspaceContent() {
   const handleInstallApp = async () => {
     const outcome = await triggerNativePwaInstall();
     if (outcome === 'accepted') {
-      toast.success('LocalMind installed!');
+      toast.success('LocalMind installed as App!');
     } else if (outcome === 'unavailable') {
-      toast.info(
-        pwa.platform === 'ios' ? 'Install on iPhone / iPad' : 'Install via Browser Menu',
-        {
-          description:
-            pwa.platform === 'ios'
-              ? 'Tap Safari Share (⎋) then choose "Add to Home Screen".'
-              : !pwa.isSecureContext
-                ? 'PWA install requires HTTPS or localhost.'
-                : 'Open Chrome menu (⋮) -> Install app.',
-        }
-      );
+      setInstallHelpOpen(true);
     }
   };
 
@@ -336,7 +330,7 @@ function WorkspaceContent() {
     { id: 'settings', label: 'Settings & Setup', shortLabel: 'Settings', icon: RiSettings4Line },
   ];
 
-  const showInstallPill = !pwa.isStandalone && (pwa.canPromptInstall || pwa.platform === 'ios');
+  const showInstallPill = !pwa.isStandalone;
 
   const sidebarContent = (
     <div className="flex h-full flex-col gap-3 p-3">
@@ -348,7 +342,9 @@ function WorkspaceContent() {
           </span>
           {!sidebarCollapsed && (
             <div className="min-w-0">
-              <div className="truncate text-body-semibold text-text-primary">LocalMind AI</div>
+              <div className="truncate text-body-semibold text-text-primary">
+                {settings.brandName || 'LocalMind AI'}
+              </div>
               <div className="truncate text-caption-2-medium text-text-secondary">
                 {pluginRuntime.isEmbedded ? 'ERP Copilot Plugin' : 'Standalone · Voice · OCR'}
               </div>
@@ -641,6 +637,74 @@ function WorkspaceContent() {
         onInstallApp={() => void handleInstallApp()}
       />
 
+      {/* PWA Install Diagnostic & Instructions Modal (when native browser prompt isn't surfaced automatically) */}
+      <Modal isOpen={installHelpOpen} onOpenChange={setInstallHelpOpen} size="md">
+        {({ close }) => (
+          <>
+            <ModalHeader
+              title={`Install ${settings.brandName || 'LocalMind AI'} as Native App`}
+              description={`Screen: ${pwa.viewportClass.toUpperCase()} (${pwa.platform.toUpperCase()}) · SW ${pwa.swRegistered ? 'Active' : 'Registering'}`}
+            />
+            <ModalBody className="space-y-3 text-body-2-regular text-text-secondary">
+              <div className="flex flex-wrap gap-1.5">
+                <Chip variant="caption" color={pwa.isSecureContext ? 'lime' : 'rose'}>
+                  {pwa.isSecureContext ? 'Secure Origin (HTTPS/Localhost)' : 'Insecure HTTP Origin'}
+                </Chip>
+                <Chip variant="caption" color={pwa.swRegistered ? 'lime' : 'yellow'}>
+                  {pwa.swRegistered ? 'Service Worker Ready' : 'Waiting for SW'}
+                </Chip>
+                <Chip variant="caption" color={pwa.canPromptInstall ? 'lime' : 'blue'}>
+                  {pwa.canPromptInstall ? 'One-Tap Prompt Ready' : 'Manual Browser Menu'}
+                </Chip>
+              </div>
+
+              {!pwa.isSecureContext ? (
+                <p className="text-text-primary">
+                  Browsers block PWA installation on plain <code>http://192.168.x.x</code> IP addresses. Deploy to HTTPS (Netlify, Vercel, or PHP host with SSL) or open on <code>http://localhost:5173</code> / <code>http://127.0.0.1:5173</code>.
+                </p>
+              ) : pwa.platform === 'ios' ? (
+                <ol className="list-decimal space-y-1.5 ps-5 text-text-primary">
+                  <li>Open this page in Safari on iPhone or iPad.</li>
+                  <li>Tap the <strong>Share (⎋)</strong> button at the bottom bar.</li>
+                  <li>Scroll and tap <strong>Add to Home Screen</strong>.</li>
+                </ol>
+              ) : (
+                <ol className="list-decimal space-y-1.5 ps-5 text-text-primary">
+                  <li>
+                    On <strong>Chrome / Edge Desktop</strong>: look for the <strong>Install icon (⊕)</strong> on the right side of the address bar, or open menu <strong>⋮ → Cast, save, and share → Install page as app...</strong>
+                  </li>
+                  <li>
+                    On <strong>Android Chrome / Edge</strong>: tap menu <strong>⋮ → Install app</strong> (or <em>Add to Home screen</em>).
+                  </li>
+                  <li>
+                    If Chrome does not show it immediately on desktop dev reload, refresh once so the Service Worker controls this tab.
+                  </li>
+                </ol>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              <button
+                type="button"
+                onClick={close}
+                className="rounded-xl border border-border-button-default bg-background-secondary-default px-4 py-2 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  setSection('settings');
+                }}
+                className="rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2 text-caption-1-semibold text-text-white shadow-nav-selected"
+              >
+                Open PWA &amp; Deploy Settings
+              </button>
+            </ModalFooter>
+          </>
+        )}
+      </Modal>
+
       <Drawer
         isOpen={runtimeDrawerOpen}
         onOpenChange={(open) => {
@@ -761,6 +825,16 @@ function WorkspaceContent() {
           </button>
 
           <div className="flex items-center gap-2">
+            {showInstallPill && (
+              <button
+                type="button"
+                onClick={() => void handleInstallApp()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2.5 py-1.5 text-caption-1-semibold text-accent-500 hover:bg-accent-500/20"
+              >
+                <RiSmartphoneLine className="size-3.5" />
+                <span>{pwa.canPromptInstall ? 'Install App' : 'PWA Setup'}</span>
+              </button>
+            )}
             <Chip variant="caption" color={engineBadge.ready ? 'lime' : 'soft'}>
               {engineBadge.ready ? `${engineBadge.label} Ready` : engineBadge.label}
             </Chip>
@@ -777,6 +851,18 @@ function WorkspaceContent() {
             </button>
           </div>
         </div>
+
+        {/* Toggleable Live System & Device Resource Monitor Taskbar */}
+        {settings.showResourceMonitor && (
+          <ResourceMonitorBar
+            capabilities={capabilities}
+            heapStats={heapStats}
+            engineBadge={engineBadge}
+            pwa={pwa}
+            onOpenTelemetryDrawer={() => setRuntimeDrawerOpen(true)}
+            onHideBar={() => updateSettings({ showResourceMonitor: false })}
+          />
+        )}
 
         {/* Mobile Native PWA Top Header */}
         <header className="flex min-h-[48px] shrink-0 items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-primary-default px-2.5 py-1.5 shadow-card lg:hidden">

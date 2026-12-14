@@ -97,6 +97,30 @@ html {
   background-color: var(--color-background-full);
   --visual-viewport-height: 100dvh;
 }
+html[data-font-scale="comfortable"] {
+  font-size: 17px;
+}
+html[data-font-scale="large"] {
+  font-size: 19px;
+}
+html.high-contrast {
+  --color-text-primary: #000000;
+  --color-text-secondary: #111827;
+  --color-text-tertiary: #1f2937;
+  --color-text-placeholder: #374151;
+  --color-border-button-default: #4b5563;
+  --color-separator-border: #6b7280;
+}
+html.dark.high-contrast {
+  --color-text-primary: #ffffff;
+  --color-text-secondary: #f8fafc;
+  --color-text-tertiary: #e2e8f0;
+  --color-text-placeholder: #cbd5e1;
+  --color-border-button-default: #64748b;
+  --color-separator-border: #475569;
+  --color-background-primary-default: #0b0f19;
+  --color-background-secondary-default: #141c2f;
+}
 html.dark {
   color-scheme: dark;
 }

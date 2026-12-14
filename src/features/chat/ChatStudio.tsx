@@ -20,6 +20,7 @@ import {
   RiFileTextLine,
   RiFileUploadLine,
   RiHardDrive2Line,
+  RiMore2Fill,
   RiRestartLine,
   RiRobot2Line,
   RiShareLine,
@@ -106,6 +107,16 @@ import { routeDeterministicIntent } from '@/core/runtime/intentRouter';
 import type { ExecutionTaskStep } from '@/core/schemas';
 import { ContextBudgetCard } from '@/components/application/enterprise/ContextBudgetCard';
 import { ExecutionTimeline } from '@/components/application/enterprise/ExecutionTimeline';
+import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
+import {
+  Dropdown,
+  DropdownDivider,
+  DropdownGroup,
+  DropdownItem,
+  DropdownPopover,
+  DropdownTrigger,
+} from '@/components/base/dropdown/dropdown';
+import { Modal, ModalBody, ModalFooter, ModalHeader } from '@/components/base/modal/modal';
 import { cx } from '@/utils/cx';
 import { AgentThinking, type AgentThinkingVariant } from '@/shared/ui/agent-thinking';
 import { AlertBanner } from '@/shared/ui/AlertBanner';
@@ -226,6 +237,7 @@ export default function ChatStudio({
   const [showSourcePicker, setShowSourcePicker] = useState(false);
   const [mentionFilter, setMentionFilter] = useState<string | null>(null);
   const [showControlsSheet, setShowControlsSheet] = useState(false);
+  const [showContextModal, setShowContextModal] = useState(false);
   const [showComposerDropdown, setShowComposerDropdown] = useState(false);
   const [partialDownloads, setPartialDownloads] = useState<DownloadMeta[]>([]);
 
@@ -1375,12 +1387,16 @@ export default function ChatStudio({
     ].filter(Boolean);
 
     const hasUrduOrArabic = /[\u0600-\u06FF]/.test(userText);
+    const customPrefix = settings.customSystemPrompt.trim()
+      ? `${settings.customSystemPrompt.trim()}\n\n`
+      : '';
     const systemContent =
-      contextBlocks.length > 0
+      customPrefix +
+      (contextBlocks.length > 0
         ? `You are an expert assistant. Answer cleanly using Markdown headings, bullet points, or tables when helpful, and ground your answer accurately in these local sources${hasUrduOrArabic ? ' in the user language' : ''}:\n\n${contextBlocks.join('\n\n')}`
         : hasUrduOrArabic
           ? 'You are a helpful, well-structured assistant. Understand Urdu/Arabic or English clearly and give practical answers using clean bullet points.'
-          : 'You are a helpful, well-structured assistant running locally in the user’s browser. Format complex answers cleanly with headings, short paragraphs, or bullet lists.';
+          : 'You are a helpful, well-structured assistant running locally in the user’s browser. Format complex answers cleanly with headings, short paragraphs, or bullet lists.');
 
     const tokenLimit = RESPONSE_LENGTH_TOKENS[settings.responseLength];
 
@@ -1478,7 +1494,11 @@ export default function ChatStudio({
             : `Live API (${settings.localServer.modelName}) · ${sec.toFixed(1)}s`
         );
         if (settings.autoSpeakReplies && fullReply) {
-          speakText(fullReply, settings.voiceLang);
+          speakText(fullReply, settings.voiceLang, {
+            rate: settings.ttsRate,
+            voiceUri: settings.ttsVoiceUri || undefined,
+            onNotice: (m) => toast.info(m),
+          });
         }
       } catch (err) {
         if (streamRafRef.current !== null) {
@@ -1523,7 +1543,11 @@ export default function ChatStudio({
         await persistMessages(targetThreadId, finalMsgs);
         setRuntimeStats(await webllmEngineRef.current.runtimeStatsText());
         if (settings.autoSpeakReplies && fullReply) {
-          speakText(fullReply, settings.voiceLang);
+          speakText(fullReply, settings.voiceLang, {
+            rate: settings.ttsRate,
+            voiceUri: settings.ttsVoiceUri || undefined,
+            onNotice: (m) => toast.info(m),
+          });
         }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -1887,12 +1911,72 @@ export default function ChatStudio({
 
           <button
             type="button"
-            onClick={() => setShowControlsSheet(true)}
+            onClick={() => setShowContextModal(true)}
             title="Context window token budget"
             className="hidden rounded-xl border border-border-button-default bg-background-secondary-default px-2 py-1 text-caption-2-semibold text-text-secondary hover:text-text-primary sm:inline-flex"
           >
             Ctx {contextBudget.usedPercent}%
           </button>
+
+          <Dropdown>
+            <DropdownTrigger
+              aria-label="Chat actions menu"
+              className="inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
+            >
+              <RiMore2Fill className="size-4" />
+            </DropdownTrigger>
+            <DropdownPopover aria-label="Chat options" placement="bottom end">
+              <DropdownGroup label="Studio & Context">
+                <DropdownItem onSelect={() => setShowContextModal(true)}>
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span>Context Window Budget</span>
+                    <span className="font-mono text-caption-2-semibold text-accent-500">
+                      {contextBudget.usedPercent}%
+                    </span>
+                  </span>
+                </DropdownItem>
+                <DropdownItem onSelect={() => setUseKnowledgeBase((v) => !v)}>
+                  <span>Knowledge Base Grounding: {useKnowledgeBase ? 'ON' : 'OFF'}</span>
+                </DropdownItem>
+                <DropdownItem onSelect={() => setShowControlsSheet(true)}>
+                  <span>Models &amp; Engine Controls</span>
+                </DropdownItem>
+              </DropdownGroup>
+              {messages.length > 0 && (
+                <>
+                  <DropdownDivider />
+                  <DropdownGroup label="Thread Actions">
+                    <DropdownItem onSelect={() => void handleShareTranscript()}>
+                      <span>Copy Full Transcript</span>
+                    </DropdownItem>
+                    <DropdownItem onSelect={handleExportMarkdown}>
+                      <span>Export Thread (.md)</span>
+                    </DropdownItem>
+                    <DropdownItem onSelect={onNewChat}>
+                      <span>New Chat Thread</span>
+                    </DropdownItem>
+                  </DropdownGroup>
+                </>
+              )}
+              {(isReady || canClearSelectedCache) && (
+                <>
+                  <DropdownDivider />
+                  <DropdownGroup label="Memory & Cache">
+                    {isReady && (
+                      <DropdownItem onSelect={() => void handleUnloadModel()}>
+                        <span className="text-red-500">Unload Model (Free RAM)</span>
+                      </DropdownItem>
+                    )}
+                    {canClearSelectedCache && (
+                      <DropdownItem onSelect={() => void handleClearCache()}>
+                        <span>Clear Offline Model Cache</span>
+                      </DropdownItem>
+                    )}
+                  </DropdownGroup>
+                </>
+              )}
+            </DropdownPopover>
+          </Dropdown>
 
           <button
             type="button"
@@ -2216,12 +2300,20 @@ export default function ChatStudio({
                             stopSpeaking();
                             setSpeakingIdx(null);
                           } else {
-                            const ok = speakText(msg.content, settings.voiceLang);
+                            const ok = speakText(msg.content, settings.voiceLang, {
+                              rate: settings.ttsRate,
+                              voiceUri: settings.ttsVoiceUri || undefined,
+                              onNotice: (m) => toast.info(m),
+                            });
                             if (ok) setSpeakingIdx(idx);
                           }
                         }}
-                        title={speakingIdx === idx ? 'Stop reading' : 'Read reply aloud'}
-                        className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary opacity-80 transition hover:text-text-primary group-hover:opacity-100"
+                        title={
+                          speakingIdx === idx
+                            ? 'Stop reading'
+                            : `Read reply aloud (${settings.voiceLang})`
+                        }
+                        className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary opacity-90 transition hover:text-text-primary group-hover:opacity-100"
                       >
                         {speakingIdx === idx ? (
                           <>
@@ -2235,6 +2327,22 @@ export default function ChatStudio({
                           </>
                         )}
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ok = speakText(msg.content, 'ur-PK', {
+                            rate: settings.ttsRate,
+                            voiceUri: settings.ttsVoiceUri || undefined,
+                            onNotice: (m) => toast.info(m),
+                          });
+                          if (ok) setSpeakingIdx(idx);
+                        }}
+                        title="Read in Urdu voice (ur-PK)"
+                        className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary opacity-90 transition hover:text-accent-500 group-hover:opacity-100"
+                      >
+                        <span>اردو سنیں</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -2245,8 +2353,8 @@ export default function ChatStudio({
         )}
       </div>
 
-      {/* Bottom Composer & Live Progress Dock */}
-      <div className="flex shrink-0 flex-col gap-1.5">
+      {/* Sticky Bottom Floating Composer & Live Progress Dock */}
+      <div className="sticky bottom-0 z-10 flex shrink-0 flex-col gap-1.5 bg-background-full/90 pt-1 backdrop-blur-md">
         {isLoadingModel && (
           <ProgressPanel
             progress={loadProgress}
@@ -2835,6 +2943,33 @@ export default function ChatStudio({
         </div>
       </div>
 
+      {/* Mini Context Window Budget Modal */}
+      <Modal isOpen={showContextModal} onOpenChange={setShowContextModal} size="md">
+        {({ close }) => (
+          <>
+            <ModalHeader
+              title="Live Context Window & Token Budget"
+              description={`${compactModelName} · Max window ${contextBudget.maxTokens.toLocaleString()} tokens`}
+            />
+            <ModalBody className="space-y-3">
+              <ContextBudgetCard snapshot={contextBudget} runtimeLabel={compactModelName} />
+              <p className="text-caption-1-regular text-text-secondary">
+                Tip: On 16 GB PCs or mobile devices, smaller context windows (<code>1024</code>) and concise KB `@` citations keep local WASM generation 2–3x faster.
+              </p>
+            </ModalBody>
+            <ModalFooter>
+              <button
+                type="button"
+                onClick={close}
+                className="rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2 text-caption-1-semibold text-text-white shadow-nav-selected"
+              >
+                Done
+              </button>
+            </ModalFooter>
+          </>
+        )}
+      </Modal>
+
       {/* Responsive Bottom Sheet (Mobile) / Slide-over Panel (Desktop) */}
       <BottomSheet
         open={showControlsSheet}
@@ -2845,14 +2980,17 @@ export default function ChatStudio({
             ? `${activeDolphinSpec.label} · ${activeDolphinSpec.recommendedFor}`
             : activePresetSpec
               ? `${activePresetSpec.label} · ${activePresetSpec.recommendedFor}`
-              : 'Local GGUF (wllama WebAssembly)'
+              : modelMode === 'local-server'
+                ? `Live API (${settings.localServer.modelName})`
+                : 'Local GGUF (wllama WebAssembly)'
         }
       >
-        {/* 1. Standard Built-In Models */}
-        <section className="space-y-2.5">
-          <h3 className="text-caption-1-semibold uppercase tracking-wide text-text-secondary">
-            Built-In Edge Models
-          </h3>
+        <Accordion variant="separated" allowsMultipleExpanded defaultExpandedKeys={['builtin', 'dolphin', 'engine']}>
+          <AccordionItem
+            id="builtin"
+            title="Built-In Edge Models (WebGPU / CPU)"
+            description="Auto-cached Hugging Face / MLC presets"
+          >
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup">
             {(Object.keys(CHAT_MODELS) as ChatModelKey[]).map((key) => {
               const item = CHAT_MODELS[key];
@@ -2894,17 +3032,13 @@ export default function ChatStudio({
               );
             })}
           </div>
-        </section>
+          </AccordionItem>
 
-        {/* 2. Uncensored Dolphin 3.0 Auto-Download Catalog */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="inline-flex items-center gap-1.5 text-caption-1-semibold uppercase tracking-wide text-amber-500">
-              <Flame className="size-3.5" />
-              Uncensored All-in-One · Dolphin 3.0
-            </h3>
-            <span className="text-caption-2-regular text-text-tertiary">Resumable auto-download</span>
-          </div>
+          <AccordionItem
+            id="dolphin"
+            title="Uncensored All-in-One · Dolphin 3.0"
+            description="Resumable auto-download GGUFs (0.5B–3B)"
+          >
           <div className="grid grid-cols-1 gap-2">
             {(Object.keys(DOLPHIN_MODELS) as DolphinModelKey[]).map((key) => {
               const item = DOLPHIN_MODELS[key];
@@ -2948,10 +3082,14 @@ export default function ChatStudio({
               );
             })}
           </div>
-        </section>
+          </AccordionItem>
 
-        {/* 3. Custom Local GGUF Picker */}
-        <section className="space-y-2">
+          <AccordionItem
+            id="localvault"
+            title="Local .gguf & Persistent Disk Vault"
+            description="Load any .gguf from your device or linked OS folder"
+          >
+          <div className="space-y-2.5">
           <button
             type="button"
             disabled={isLoadingModel || isGenerating}
@@ -3074,19 +3212,17 @@ export default function ChatStudio({
               )}
             </div>
           </div>
-        </section>
+          </div>
+          </AccordionItem>
 
         {/* 4. Resumable Partial Downloads */}
         {partialDownloads.length > 0 && (
-          <section className="rounded-2xl border border-accent-500/35 bg-accent-500/8 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-body-2-semibold text-text-primary">
-                Paused Downloads (Auto-Resume Ready)
-              </h3>
-              <span className="text-caption-1-semibold text-accent-500">
-                {totalPartialSavedMB.toFixed(1)} MB saved
-              </span>
-            </div>
+          <AccordionItem
+            id="partials"
+            title={`Paused Downloads (${totalPartialSavedMB.toFixed(1)} MB saved)`}
+            description="IndexedDB auto-resume ready"
+          >
+            <div className="space-y-2.5">
             <div className="space-y-2">
               {partialDownloads.slice(0, 4).map((item) => {
                 const pct =
@@ -3133,13 +3269,18 @@ export default function ChatStudio({
                 Discard Partial
               </button>
             </div>
-          </section>
+            </div>
+          </AccordionItem>
         )}
 
-        {/* 5. Context Window Allocation & Engine Tuning */}
-        <ContextBudgetCard snapshot={contextBudget} runtimeLabel={compactModelName} />
-
-        <section className="space-y-3 rounded-2xl border border-border-button-default bg-background-secondary-default p-3.5">
+          <AccordionItem
+            id="engine"
+            title="Context Budget, Engine & Behavior"
+            description="Knowledge grounding, backend engine, indicator & creativity"
+          >
+            <div className="space-y-3">
+              <ContextBudgetCard snapshot={contextBudget} runtimeLabel={compactModelName} />
+              <div className="space-y-3 rounded-2xl border border-border-button-default bg-background-secondary-default p-3.5">
           <h3 className="text-caption-1-semibold uppercase tracking-wide text-text-secondary">
             Engine &amp; Knowledge Grounding
           </h3>
@@ -3197,7 +3338,10 @@ export default function ChatStudio({
               className="mt-1 accent-accent-500"
             />
           </label>
-        </section>
+              </div>
+            </div>
+          </AccordionItem>
+        </Accordion>
 
         {/* 6. Actions */}
         <section className="space-y-2">

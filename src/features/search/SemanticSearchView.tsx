@@ -6,6 +6,7 @@ import {
   RiDatabase2Line,
   RiDownload2Line,
   RiFileUploadLine,
+  RiMore2Fill,
   RiRefreshLine,
   RiRestartLine,
   RiSearchLine,
@@ -39,6 +40,15 @@ import {
   tryNativeBrowserTranslate,
   VOICE_LANGUAGES,
 } from '@/services/media/voice';
+import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
+import {
+  Dropdown,
+  DropdownDivider,
+  DropdownGroup,
+  DropdownItem,
+  DropdownPopover,
+  DropdownTrigger,
+} from '@/components/base/dropdown/dropdown';
 import { AlertBanner } from '@/shared/ui/AlertBanner';
 import { Chip } from '@/shared/ui/boardui/chip';
 import { Meter } from '@/shared/ui/boardui/meter';
@@ -535,9 +545,15 @@ export default function SemanticSearchView({
     products.length > 0 ? Math.min(100, Math.round((indexedCount / products.length) * 100)) : 0;
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 sm:gap-5">
-      {/* KPI Row (BoardUI Stat Cards + Meter) */}
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3.5 sm:gap-4">
+      {/* Collapsible KPI Row (BoardUI Accordion + Meter) */}
+      <Accordion variant="separated" defaultExpandedKeys={['kpis']}>
+        <AccordionItem
+          id="kpis"
+          title={`Catalog & Vector Overview (${products.length} SKUs · ${indexPercent}% indexed)`}
+          description={`$${totalCatalogValue.toLocaleString(undefined, { maximumFractionDigits: 0 })} inventory · ${catalogSource === 'mariadb' ? 'PHP + MariaDB' : 'Offline IndexedDB'}`}
+        >
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 pt-1">
         <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:p-4">
           <span className="text-caption-1-medium text-text-tertiary">Catalog Items</span>
           <div className="mt-1 text-title-2-semibold text-text-primary tabular-nums">{products.length}</div>
@@ -581,6 +597,8 @@ export default function SemanticSearchView({
           </button>
         </div>
       </div>
+        </AccordionItem>
+      </Accordion>
 
       {/* Main Search Card */}
       <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card sm:rounded-3xl sm:p-6">
@@ -621,6 +639,41 @@ export default function SemanticSearchView({
               )}
               {catalogSource === 'mariadb' ? 'MariaDB + Offline' : 'Offline IndexedDB'}
             </button>
+            <Dropdown>
+              <DropdownTrigger
+                aria-label="Catalog options menu"
+                className="inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
+              >
+                <RiMore2Fill className="size-4" />
+              </DropdownTrigger>
+              <DropdownPopover aria-label="Catalog actions" placement="bottom end">
+                <DropdownGroup label="Catalog Management">
+                  <DropdownItem onSelect={() => setShowAddForm((v) => !v)}>
+                    <span>{showAddForm ? 'Close Add Product Form' : 'Add Product Item'}</span>
+                  </DropdownItem>
+                  <DropdownItem onSelect={() => importFileRef.current?.click()}>
+                    <span>Import CSV / Excel / JSON</span>
+                  </DropdownItem>
+                  <DropdownItem onSelect={() => void handleExportCatalogCsv()}>
+                    <span>Export Catalog CSV</span>
+                  </DropdownItem>
+                  <DropdownItem onSelect={() => setShowDataSourcePanel((v) => !v)}>
+                    <span>{showDataSourcePanel ? 'Hide Data Source' : 'PHP / MariaDB Source'}</span>
+                  </DropdownItem>
+                </DropdownGroup>
+                <DropdownDivider />
+                <DropdownGroup label="Engine & Demo">
+                  <DropdownItem onSelect={() => void handleResetCatalog()}>
+                    <span>Reset Demo Items</span>
+                  </DropdownItem>
+                  {modelReady && (
+                    <DropdownItem onSelect={() => handleStopOrUnload('unloaded')}>
+                      <span className="text-red-500">Unload Search Model</span>
+                    </DropdownItem>
+                  )}
+                </DropdownGroup>
+              </DropdownPopover>
+            </Dropdown>
           </div>
         </div>
 
@@ -912,9 +965,45 @@ export default function SemanticSearchView({
                       <h3 className="text-headline-semibold text-text-primary leading-snug">
                         {item.name}
                       </h3>
-                      <Chip variant="caption" color={matchColor} className="shrink-0 tabular-nums">
-                        {pct}% match
-                      </Chip>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Chip variant="caption" color={matchColor} className="tabular-nums">
+                          {pct}% match
+                        </Chip>
+                        <Dropdown>
+                          <DropdownTrigger
+                            aria-label={`Actions for ${item.name}`}
+                            className="inline-flex size-7 items-center justify-center rounded-lg text-text-tertiary hover:bg-background-primary-default hover:text-text-primary"
+                          >
+                            <RiMore2Fill className="size-4" />
+                          </DropdownTrigger>
+                          <DropdownPopover aria-label="Product actions" placement="bottom end" variant="compact">
+                            {onUseResultsInChat && (
+                              <DropdownItem
+                                onSelect={() =>
+                                  onUseResultsInChat(
+                                    `Product reference:\n- ${item.name} (SKU: ${item.sku}, Category: ${item.category}, Price: $${item.price.toFixed(2)}, Stock: ${item.stock}): ${item.description}`
+                                  )
+                                }
+                              >
+                                <span>Cite in AI Chat</span>
+                              </DropdownItem>
+                            )}
+                            <DropdownItem
+                              onSelect={() => {
+                                void navigator.clipboard
+                                  .writeText(`${item.name} (${item.sku}) - $${item.price.toFixed(2)} · Stock: ${item.stock}\n${item.description}`)
+                                  .then(() => toast.success(`Copied ${item.sku} specs`))
+                                  .catch(() => {});
+                              }}
+                            >
+                              <span>Copy SKU &amp; Specs</span>
+                            </DropdownItem>
+                            <DropdownItem onSelect={() => void runSearch(item.category)}>
+                              <span>Find Similar in {item.category}</span>
+                            </DropdownItem>
+                          </DropdownPopover>
+                        </Dropdown>
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">

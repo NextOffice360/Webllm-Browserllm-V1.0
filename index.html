@@ -29,6 +29,11 @@
           var dark = saved ? saved === 'dark' : true;
           document.documentElement.classList.toggle('dark', dark);
         } catch (e) {}
+        window.__localmindDeferredInstallPrompt = null;
+        window.addEventListener('beforeinstallprompt', function (e) {
+          e.preventDefault();
+          window.__localmindDeferredInstallPrompt = e;
+        });
       })();
     </script>
     <style>

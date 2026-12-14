@@ -180,11 +180,11 @@
 
   /* Text — WCAG AA+ contrast on light surfaces */
   --color-text-primary:         var(--color-neutral-950);
-  --color-text-secondary:       var(--color-neutral-700);
-  --color-text-tertiary:        var(--color-neutral-600);
-  --color-text-disabled:        var(--color-neutral-400);
-  --color-text-disabled-danger: var(--color-red-300);
-  --color-text-placeholder:     var(--color-neutral-500);
+  --color-text-secondary:       var(--color-neutral-800);
+  --color-text-tertiary:        var(--color-neutral-700);
+  --color-text-disabled:        var(--color-neutral-500);
+  --color-text-disabled-danger: var(--color-red-400);
+  --color-text-placeholder:     var(--color-neutral-600);
   --color-text-error-primary:   var(--color-red-500);
   --color-text-destructive: color-mix(in srgb, var(--color-red-700) 80%, var(--color-neutral-600));
   --color-input-disabled-text:  var(--color-neutral-300);
@@ -232,9 +232,9 @@
   --color-file-upload-icon-foreground-hover: var(--color-neutral-500);
 
   /* Border */
-  --color-border-button-default:   var(--color-neutral-200);
-  --color-border-button-hover:     var(--color-neutral-300);
-  --color-border-button-active:    var(--color-neutral-400);
+  --color-border-button-default:   var(--color-neutral-300);
+  --color-border-button-hover:     var(--color-neutral-400);
+  --color-border-button-active:    var(--color-neutral-500);
   --color-border-button-white:     var(--color-white);
   /* The system had no red border. Matches text/error/primary so an invalid
      field's edge and its message are the same red. */
@@ -480,9 +480,9 @@
   --color-button-primary-disabled-foreground: var(--color-neutral-500);
 
   /* Text — high-contrast readable slate/neutral steps in dark mode */
-  --color-text-primary:         #f8fafc;
-  --color-text-secondary:       #cbd5e1;
-  --color-text-tertiary:        #94a3b8;
+  --color-text-primary:         #ffffff;
+  --color-text-secondary:       #e2e8f0;
+  --color-text-tertiary:        #cbd5e1;
   --color-text-placeholder:     #94a3b8;
   --color-text-disabled:        #64748b;
   --color-text-error-primary:   var(--color-red-400);

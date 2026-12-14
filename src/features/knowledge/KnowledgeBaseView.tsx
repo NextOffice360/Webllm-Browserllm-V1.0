@@ -7,6 +7,7 @@ import {
   RiDownload2Line,
   RiFileTextLine,
   RiFileUploadLine,
+  RiMore2Fill,
   RiSearchLine,
   RiShutDownLine,
   RiSparkling2Line,
@@ -14,6 +15,14 @@ import {
   RiUploadCloud2Line,
 } from '@remixicon/react';
 import { Camera, Check, Copy, FileText, Mic, Sparkles, Square } from 'lucide-react';
+import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
+import {
+  Dropdown,
+  DropdownDivider,
+  DropdownItem,
+  DropdownPopover,
+  DropdownTrigger,
+} from '@/components/base/dropdown/dropdown';
 import { AlertBanner } from '@/shared/ui/AlertBanner';
 import { Chip, type ChipColor } from '@/shared/ui/boardui/chip';
 import { Meter } from '@/shared/ui/boardui/meter';
@@ -489,9 +498,15 @@ export default function KnowledgeBaseView({
   ).length;
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 sm:gap-5">
-      {/* KPI & Index Health Strip */}
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-3.5 sm:gap-4">
+      {/* Collapsible KPI & Upload Studio (keeps 2-Pane OCR Reader front-and-center) */}
+      <Accordion variant="separated" allowsMultipleExpanded defaultExpandedKeys={['upload']}>
+        <AccordionItem
+          id="kb-kpis"
+          title={`Knowledge Metrics (${docs.length} docs · ${chunks.length} chunks · ${indexPct}% indexed)`}
+          description={`Active OCR Engine: ${settings.ocrLang.toUpperCase()} · Supports PDF, Word, Excel, TIFF/PNG/JPG`}
+        >
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 pt-1">
         <div className="rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card sm:p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption-1-medium text-text-tertiary">Sources</span>
@@ -523,9 +538,15 @@ export default function KnowledgeBaseView({
           <span className="mt-1 block text-caption-1-regular text-text-secondary">PDF, Word, Excel &amp; Camera</span>
         </div>
       </div>
+        </AccordionItem>
 
-      {/* Upload & Import Card */}
-      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card sm:rounded-3xl sm:p-6">
+        <AccordionItem
+          id="upload"
+          title="Upload Documents, Camera Scan & Quick Notes"
+          description="Drag & drop PDFs, TIFF/PNG/JPG (Urdu/English/Arabic OCR), Word, Excel, CSV, or code"
+        >
+      {/* Upload & Import Body */}
+      <section className="pt-1">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-title-2-semibold text-text-primary">
@@ -695,6 +716,13 @@ export default function KnowledgeBaseView({
           </form>
         )}
 
+        {/* Quick Note / Dropzone wrapper end */}
+      </section>
+        </AccordionItem>
+      </Accordion>
+
+      {/* Main Search & 2-Pane Document Studio */}
+      <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card sm:rounded-3xl sm:p-6">
         {/* Index & Search Bar */}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <form
@@ -939,21 +967,83 @@ export default function KnowledgeBaseView({
                           </div>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          if (typeof doc.id === 'number') {
-                            await deleteKnowledgeDocument(doc.id);
-                            setResults([]);
-                            await refreshLibrary();
-                          }
-                        }}
-                        className="shrink-0 rounded-lg p-1.5 text-text-tertiary hover:bg-background-primary-hover hover:text-red-400"
-                        title="Delete document"
+                      <div
+                        className="shrink-0"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <RiDeleteBinLine className="size-4" />
-                      </button>
+                        <Dropdown>
+                          <DropdownTrigger
+                            aria-label={`Actions for ${doc.title}`}
+                            className="inline-flex size-8 items-center justify-center rounded-lg text-text-tertiary hover:bg-background-primary-hover hover:text-text-primary"
+                          >
+                            <RiMore2Fill className="size-4" />
+                          </DropdownTrigger>
+                          <DropdownPopover aria-label="Document actions" placement="bottom end" variant="compact">
+                            {onUseContextInChat && (
+                              <DropdownItem
+                                onSelect={() => {
+                                  const txt = chunks
+                                    .filter((c) => c.docId === doc.id)
+                                    .sort((a, b) => a.chunkIndex - b.chunkIndex)
+                                    .map((c) => c.text)
+                                    .join('\n\n')
+                                    .slice(0, 3200);
+                                  onUseContextInChat(`@${doc.title} (${doc.fileType}):\n\n${txt}`);
+                                }}
+                              >
+                                <span>Ask AI (@{doc.title.slice(0, 22)})</span>
+                              </DropdownItem>
+                            )}
+                            <DropdownItem
+                              onSelect={() => {
+                                const txt = chunks
+                                  .filter((c) => c.docId === doc.id)
+                                  .sort((a, b) => a.chunkIndex - b.chunkIndex)
+                                  .map((c) => c.text)
+                                  .join('\n\n');
+                                void navigator.clipboard
+                                  .writeText(txt)
+                                  .then(() => toast.success(`Copied text from "${doc.title}"`))
+                                  .catch(() => {});
+                              }}
+                            >
+                              <span>Copy Extracted Text</span>
+                            </DropdownItem>
+                            <DropdownItem
+                              onSelect={() => {
+                                const txt = chunks
+                                  .filter((c) => c.docId === doc.id)
+                                  .sort((a, b) => a.chunkIndex - b.chunkIndex)
+                                  .map((c) => c.text)
+                                  .join('\n\n');
+                                const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = `${doc.title.replace(/\.[^.]+$/, '')}.txt`;
+                                a.click();
+                                URL.revokeObjectURL(url);
+                              }}
+                            >
+                              <span>Download Extracted (.txt)</span>
+                            </DropdownItem>
+                            <DropdownDivider />
+                            <DropdownItem
+                              onSelect={() => {
+                                if (typeof doc.id === 'number') {
+                                  void deleteKnowledgeDocument(doc.id).then(async () => {
+                                    setResults([]);
+                                    await refreshLibrary();
+                                    toast.info(`Deleted "${doc.title}"`);
+                                  });
+                                }
+                              }}
+                            >
+                              <span className="text-red-500">Delete Document</span>
+                            </DropdownItem>
+                          </DropdownPopover>
+                        </Dropdown>
+                      </div>
                     </div>
                   );
                 })}

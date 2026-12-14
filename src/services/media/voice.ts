@@ -195,17 +195,120 @@ export function startNativeVoiceRecognition(callbacks: VoiceSessionCallbacks): (
   };
 }
 
-export function speakText(text: string, langHint?: VoiceLanguageCode): boolean {
+export interface InstalledVoiceInfo {
+  voiceURI: string;
+  name: string;
+  lang: string;
+  localService: boolean;
+}
+
+export function stripMarkdownForSpeech(raw: string): string {
+  return raw
+    .replace(/<details>[\s\S]*?<\/details>/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' code block omitted ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/[#>*_|~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function getInstalledSpeechVoices(): InstalledVoiceInfo[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  return window.speechSynthesis.getVoices().map((v) => ({
+    voiceURI: v.voiceURI,
+    name: v.name,
+    lang: v.lang,
+    localService: v.localService,
+  }));
+}
+
+export function hasUrduTtsVoice(): boolean {
+  const voices = getInstalledSpeechVoices();
+  return voices.some((v) => v.lang.toLowerCase().startsWith('ur'));
+}
+
+export interface SpeakOptions {
+  rate?: number;
+  voiceUri?: string;
+  onNotice?: (message: string) => void;
+}
+
+export function findBestVoiceForLang(
+  targetLang: string,
+  preferredVoiceUri?: string
+): {
+  voice: SpeechSynthesisVoice | null;
+  matchType: 'exact' | 'regional-fallback' | 'none';
+} {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return { voice: null, matchType: 'none' };
+  }
+  const voices = window.speechSynthesis.getVoices();
+  if (voices.length === 0) return { voice: null, matchType: 'none' };
+
+  if (preferredVoiceUri) {
+    const manual = voices.find((v) => v.voiceURI === preferredVoiceUri);
+    if (manual) return { voice: manual, matchType: 'exact' };
+  }
+
+  const normalized = targetLang.toLowerCase();
+  const baseLang = normalized.split('-')[0];
+
+  const exact = voices.find((v) => v.lang.toLowerCase() === normalized);
+  if (exact) return { voice: exact, matchType: 'exact' };
+
+  const sameFamily = voices.find((v) => v.lang.toLowerCase().startsWith(`${baseLang}-`) || v.lang.toLowerCase() === baseLang);
+  if (sameFamily) return { voice: sameFamily, matchType: 'exact' };
+
+  // Phonetic fallback for Urdu/Arabic when OS lacks dedicated ur-PK TTS pack
+  if (baseLang === 'ur') {
+    const fallback = voices.find((v) => {
+      const l = v.lang.toLowerCase();
+      return l.startsWith('hi') || l.startsWith('ar') || l.startsWith('fa');
+    });
+    if (fallback) return { voice: fallback, matchType: 'regional-fallback' };
+  }
+
+  return { voice: null, matchType: 'none' };
+}
+
+export function speakText(
+  text: string,
+  langHint?: VoiceLanguageCode,
+  options?: SpeakOptions
+): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
-  const cleaned = text.trim();
+  const cleaned = stripMarkdownForSpeech(text);
   if (!cleaned) return false;
 
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(cleaned);
-  // Auto-detect Urdu Arabic script characters vs Latin
+  // Auto-detect Urdu/Arabic script vs Latin, or honor explicit Urdu/Arabic preference
   const hasArabicScript = /[\u0600-\u06FF]/.test(cleaned);
-  utterance.lang = hasArabicScript ? langHint ?? 'ur-PK' : 'en-US';
-  utterance.rate = 1.0;
+  const targetLang = hasArabicScript
+    ? langHint && (langHint.startsWith('ur') || langHint.startsWith('ar'))
+      ? langHint
+      : 'ur-PK'
+    : langHint ?? 'en-US';
+
+  utterance.lang = targetLang;
+  const matched = findBestVoiceForLang(targetLang, options?.voiceUri);
+  if (matched.voice) {
+    utterance.voice = matched.voice;
+    utterance.lang = matched.voice.lang;
+  } else if (hasArabicScript && targetLang.startsWith('ur')) {
+    options?.onNotice?.(
+      'No native Urdu TTS voice detected on this OS yet. Install Windows Urdu Speech / Android Google Speech Services for clearer Urdu pronunciation.'
+    );
+  }
+  if (matched.matchType === 'regional-fallback' && matched.voice) {
+    options?.onNotice?.(
+      `Using regional fallback voice (${matched.voice.name} · ${matched.voice.lang}).`
+    );
+  }
+
+  utterance.rate = Math.min(1.6, Math.max(0.65, options?.rate ?? 1.0));
   window.speechSynthesis.speak(utterance);
   return true;
 }

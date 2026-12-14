@@ -33,3 +33,18 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
 - Audited BoardUI MCP registry via `list_components`: identified exact Free vs Pro boundary (`no active Pro license` detected, so Pro-equivalent cards are authored cleanly from scratch using BoardUI semantic tokens).
 - Verified Vite dev server on `http://127.0.0.1:5173/` serves `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`.
 - Confirmed `chrome_devtools` MCP requires user Chrome remote debugging enabled (`chrome://inspect/#remote-debugging`); supplemented browser checks with automated Node HTTP/stream integration tests and production build verification.
+
+### [2026-12-14 Final UX, Contrast, Urdu Voice, SysMon & PWA Pass]
+- **PWA Audit & Install Guard:**
+  - Verified `public/icon-192.png` (192x192 PNG), `public/icon-512.png` (512x512 PNG), `public/apple-touch-icon.png` (180x180 PNG), and `application/manifest+json` headers.
+  - Added early inline `beforeinstallprompt` capture inside `<head>` of `index.html` so Chromium prompt events firing before React hydration are preserved cleanly.
+  - Updated `installManager.ts` (`viewportClass: mobile | tablet | desktop`) and `AppShell.tsx` so an explicit **Install App / PWA Setup** trigger + BoardUI diagnostic `<Modal>` stay accessible across all screen sizes (even when desktop window is resized or after Chrome omnibox cooldown).
+- **Live Device Resource Monitor Taskbar (`ResourceMonitorBar.tsx`):**
+  - Added toggleable & collapsible header taskbar displaying live JS Heap MB, Device RAM, CPU cores/threads, WebGPU status, COOP/COEP status, viewport class, and SW state.
+- **Contrast, Accessibility & Owner Freedom (`theme.css`, `globals.css`, `AppSettingsContext.tsx`, `SettingsHubView.tsx`):**
+  - Boosted WCAG AA+ contrast in light and dark semantic tokens; added High-Contrast Mode (WCAG AAA), Font Scale (`Standard`, `Comfortable +13%`, `Accessibility Large +26%`), 6 Accent Palette swatches, Custom Brand Name, Custom System Instructions, and Config JSON Export/Import.
+- **Native Urdu Listen & Speak (`voice.ts`, `SettingsHubView.tsx`, `ChatStudio.tsx`):**
+  - Added `stripMarkdownForSpeech`, `getInstalledSpeechVoices`, `findBestVoiceForLang` (`ur-PK` -> `ur-IN` -> `ur*` -> regional fallback notice), adjustable TTS rate slider, OS voice picker, `Test Urdu Voice` in Settings, and `Listen` / `اردو سنیں` per-message controls.
+- **Enterprise Layout Polish:**
+  - Installed free BoardUI `accordion` (`src/components/base/accordion/accordion.tsx`), wired collapsible sections & 3-dots (`Dropdown`) contextual menus across Chat Studio, Smart Search, and Docs & OCR, made the Chat Composer `sticky bottom-0` floating, and verified `pnpm test` (`5/5` passed) and `pnpm run build` (`exit 0`).
+

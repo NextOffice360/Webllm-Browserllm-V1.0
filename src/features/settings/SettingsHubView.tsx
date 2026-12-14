@@ -16,7 +16,13 @@ import {
   Sparkles,
   Unplug,
 } from 'lucide-react';
-import { useAppSettings } from '@/app/AppSettingsContext';
+import {
+  ACCENT_THEMES,
+  useAppSettings,
+  type AccentThemeKey,
+  type FontScalePreset,
+} from '@/app/AppSettingsContext';
+import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
 import DeviceDiagnosticsPanel from '@/features/settings/DeviceDiagnosticsPanel';
 import SetupDeployPanel from '@/features/settings/SetupDeployPanel';
 import {
@@ -36,9 +42,14 @@ import {
 import type { DeviceCapabilities, ResponseLengthPreset } from '@/services/ai/models';
 import type { OcrLanguagePreset } from '@/services/media/documentParser';
 import {
+  getInstalledSpeechVoices,
+  hasUrduTtsVoice,
   isNativeSpeechSupported,
   isNativeTranslatorSupported,
+  speakText,
+  stopSpeaking,
   VOICE_LANGUAGES,
+  type InstalledVoiceInfo,
   type VoiceLanguageCode,
 } from '@/services/media/voice';
 import { buildEmbedIframeSnippet } from '@/services/plugin/erpBridge';
@@ -68,7 +79,14 @@ export default function SettingsHubView({
   onSyncMariaDB,
   onOpenChat,
 }: SettingsHubViewProps) {
-  const { settings, updateSettings, updateLocalServer, resetSettings } = useAppSettings();
+  const {
+    settings,
+    updateSettings,
+    updateLocalServer,
+    resetSettings,
+    exportSettingsJson,
+    importSettingsJson,
+  } = useAppSettings();
   const pwa = usePwaStatus();
 
   const [tab, setTab] = useState<SettingsTab>('general');
@@ -78,6 +96,19 @@ export default function SettingsHubView({
   const [copiedEmbed, setCopiedEmbed] = useState(false);
   const [vault, setVault] = useState<VaultInventory | null>(null);
   const [scanningVault, setScanningVault] = useState(false);
+  const [speechVoices, setSpeechVoices] = useState<InstalledVoiceInfo[]>(() =>
+    getInstalledSpeechVoices()
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const refreshVoices = () => setSpeechVoices(getInstalledSpeechVoices());
+    refreshVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', refreshVoices);
+    };
+  }, []);
 
   const serverModels = settings.localServer.availableModels ?? [];
 
@@ -352,6 +383,243 @@ export default function SettingsHubView({
                 <option value="ara">Arabic Only (العربية)</option>
               </select>
             </label>
+
+            {/* Urdu & Multilingual TTS Voice Controls */}
+            <div className="space-y-3 rounded-2xl border border-separator-border bg-background-secondary-default p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-caption-1-semibold text-text-primary">
+                  Speak Aloud (TTS) &amp; Native Urdu Voice
+                </span>
+                <Chip variant="caption" color={hasUrduTtsVoice() ? 'lime' : 'yellow'}>
+                  {hasUrduTtsVoice()
+                    ? 'Native Urdu TTS Installed'
+                    : `${speechVoices.length} OS Voice(s) · Fallback Ready`}
+                </Chip>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <label className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">
+                  Preferred Voice (Optional)
+                  <select
+                    value={settings.ttsVoiceUri}
+                    onChange={(e) => updateSettings({ ttsVoiceUri: e.target.value })}
+                    className="rounded-xl border border-border-button-default bg-background-primary-default px-2.5 py-2 text-body-2-regular text-text-primary outline-none"
+                  >
+                    <option value="">Auto-match ({settings.voiceLang})</option>
+                    {speechVoices.map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">
+                  Speech Speed ({settings.ttsRate.toFixed(2)}x)
+                  <input
+                    type="range"
+                    min="0.7"
+                    max="1.4"
+                    step="0.05"
+                    value={settings.ttsRate}
+                    onChange={(e) =>
+                      updateSettings({ ttsRate: Number.parseFloat(e.target.value) })
+                    }
+                    className="mt-2 accent-accent-500"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    speakText(
+                      'السلام علیکم! لوکل مائنڈ اے آئی اسٹوڈیو اب اردو میں سننے اور بولنے کے لیے تیار ہے۔',
+                      'ur-PK',
+                      {
+                        rate: settings.ttsRate,
+                        voiceUri: settings.ttsVoiceUri || undefined,
+                        onNotice: (m) => toast.info(m),
+                      }
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-accent-500"
+                >
+                  Test Urdu Voice (اردو سنیں)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    speakText('LocalMind AI Studio is ready for private local inference.', 'en-US', {
+                      rate: settings.ttsRate,
+                      voiceUri: settings.ttsVoiceUri || undefined,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-medium text-text-secondary hover:text-text-primary"
+                >
+                  Test English
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopSpeaking()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default px-2.5 py-1.5 text-caption-1-medium text-text-secondary hover:text-text-primary"
+                >
+                  Stop Audio
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Owner Freedom: Branding, High-Contrast Accessibility, Font Size & Backup */}
+          <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-4 shadow-card sm:rounded-3xl sm:p-5 lg:col-span-2">
+            <Accordion variant="divided" allowsMultipleExpanded defaultExpandedKeys={['branding']}>
+              <AccordionItem
+                id="branding"
+                title="Owner Customization, Contrast & Low-Vision Accessibility"
+                description="Full UI freedom: customize brand name, accent palette, high-contrast WCAG AAA mode, font size, taskbar visibility & config backup."
+              >
+                <div className="grid grid-cols-1 gap-4 pt-2 md:grid-cols-2">
+                  <div className="space-y-3">
+                    <label className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">
+                      Custom Workspace / Brand Name
+                      <input
+                        value={settings.brandName}
+                        onChange={(e) => updateSettings({ brandName: e.target.value })}
+                        placeholder="LocalMind AI"
+                        className="rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-2 text-body-2-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring"
+                      />
+                    </label>
+
+                    <div className="space-y-1.5">
+                      <span className="block text-caption-1-medium text-text-secondary">
+                        Brand Accent Theme Color
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {(Object.keys(ACCENT_THEMES) as AccentThemeKey[]).map((key) => {
+                          const item = ACCENT_THEMES[key];
+                          const active = settings.accentTheme === key;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => updateSettings({ accentTheme: key })}
+                              className={
+                                active
+                                  ? 'inline-flex items-center gap-1.5 rounded-xl border-2 border-accent-500 bg-background-secondary-default px-2.5 py-1.5 text-caption-1-semibold text-text-primary'
+                                  : 'inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-2.5 py-1.5 text-caption-1-medium text-text-secondary hover:text-text-primary'
+                              }
+                            >
+                              <span
+                                className="size-3 rounded-full"
+                                style={{ backgroundColor: item.swatch }}
+                              />
+                              {item.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <label className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">
+                      Typography Scale (Low-Vision Readability)
+                      <select
+                        value={settings.fontScale}
+                        onChange={(e) =>
+                          updateSettings({ fontScale: e.target.value as FontScalePreset })
+                        }
+                        className="rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-2 text-body-2-regular text-text-primary outline-none"
+                      >
+                        <option value="standard">Standard (15px default)</option>
+                        <option value="comfortable">Comfortable Large (+13% text &amp; controls)</option>
+                        <option value="large">Accessibility Extra Large (+26% low-vision friendly)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="space-y-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-3.5">
+                      <Switch
+                        size="sm"
+                        isSelected={settings.highContrast}
+                        onChange={(val) => updateSettings({ highContrast: val })}
+                      >
+                        <span className="flex flex-col">
+                          <span className="text-body-2-medium text-text-primary">
+                            High-Contrast Mode (WCAG AAA)
+                          </span>
+                          <span className="text-caption-2-regular text-text-secondary">
+                            Boosts text luminance, borders &amp; button edges in Light &amp; Dark mode.
+                          </span>
+                        </span>
+                      </Switch>
+
+                      <Switch
+                        size="sm"
+                        isSelected={settings.showResourceMonitor}
+                        onChange={(val) => updateSettings({ showResourceMonitor: val })}
+                      >
+                        Show Live Device Resource Monitor Taskbar (SysMon)
+                      </Switch>
+                    </div>
+
+                    <label className="flex flex-col gap-1 text-caption-1-medium text-text-secondary">
+                      Custom Default System Instructions (Optional)
+                      <textarea
+                        rows={2}
+                        value={settings.customSystemPrompt}
+                        onChange={(e) => updateSettings({ customSystemPrompt: e.target.value })}
+                        placeholder="e.g., Always respond with concise bullet points and include Urdu summary..."
+                        className="rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-2 text-body-2-regular text-text-primary outline-none focus:ring-2 focus:ring-border-focus-ring"
+                      />
+                    </label>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const blob = new Blob([exportSettingsJson()], {
+                            type: 'application/json',
+                          });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = 'localmind-settings-backup.json';
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          toast.success('Exported configuration JSON');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-accent-500"
+                      >
+                        <Download className="size-3.5" />
+                        Export Config JSON
+                      </button>
+
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-accent-500">
+                        Import Config JSON
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!f) return;
+                            void f.text().then((txt) => {
+                              if (importSettingsJson(txt)) {
+                                toast.success('Imported configuration!');
+                              } else {
+                                toast.error('Invalid configuration JSON file.');
+                              }
+                            });
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </AccordionItem>
+            </Accordion>
           </section>
         </div>
       )}
