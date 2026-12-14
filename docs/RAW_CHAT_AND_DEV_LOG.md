@@ -143,3 +143,30 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
 4. **Verified in Headless Chrome (`390x844`) & Build:**
    - `MOBILE SYSMON SHOW/HIDE`: visibleInitially `true`, hiddenAfterHide `true`, shownAgain `true`.
    - `MOBILE NAV DRAWER`, `TELEMETRY DRAWER`, `COMMAND PALETTE`, `Model Picker`, `@ Sources`, and `3-dots Dropdown` all verified to open cleanly, leave backdrop margin where applicable, expose accessible Close (`X`) buttons, and close with zero console errors.
+
+---
+
+## [2026-12-14 Deep Production Audit: Mobile PWA Chat, CSS Backdrop Portal Clipping, PHP Deploy, Mobile Font Scale & Urdu TTS]
+
+### Verbatim User Input
+> میں نے موبائل کے اوپر انسٹال کیا ہے پی ڈبلیو اے، اس کے اندر جو چیٹ والا فیچر ہے وہ ٹوٹل بالکل کام نہیں کر رہا، پراپر اسٹیٹس نہیں دکھا رہا جیسے فرسٹ ہمارا انیشل ورژن تھا اس کے اندر ہر چیز پراپر ورکنگ کر رہی تھی اور اس کے اندر یو آئی اتنی شرنک کر دی ہے کہ بٹن کے اوپر بٹن چڑھا ہوا ہے، کوئی بھی چیز جو ہے نا آپٹ ان نہیں ہے، مینیجڈ نہیں ہے، اب ماڈل سلیکشن کے جو ڈراور کھلتا ہے اس کے اوپر کلوز کا بٹن نہیں ہے، وہ یوزر کس طرح سے اس کو کلوز کرے اور وہ شرنک ہو گیا ہے، پتہ ہی نہیں چلتا کہ یہ کس چیز کا آپشن ہے، ادھر کرنا کیا ہے اور یو آئی کے ٹیکسٹ کافی زیادہ چھوٹا ہے اس کے اوپر اور کافی سارے فیچر جو ہیں نا وہ جو پی ڈبلیو اے ہے نا اس کے اوپر تو کام ہی نہیں کرتے جو تم نے پی ایچ پی کے لیے بنا کے تم نے ڈیلیوریبل دیا ہے نا مجھے وہ ورک نہیں کر رہا اور پی سی کے اوپر جو ہے وہ ٹیکسٹ جو ہے وہ جب اس کا رسپانس اتا ہے تو وہ پورے ٹیکسٹ کو ریڈ ہی نہیں کرتا اردو کے اندر، جو بھی اس نے رسپانس دیا ہوتا ہے اس کو ریڈ ہی نہیں کرتا، پتہ نہیں وہ کس چیز کو ریڈ کر رہا ہے تو وہ کچھ بولتا ہے اور وہ جو ٹیکسٹ میں رسپانس ہے اس کو نہیں ریڈ کر رہا، وہ پراپر اس کو تو یہ چیزیں تم ساری کریکٹ کرو، اس کو سٹیپ بائی سٹیپ دیکھو سارے پوری ایپ کو، اس کو پراپر پروفیشنل انداز کے اندر بنانا ہے اور یہ پروڈکشن ریڈی بنانی ہے ہم نے، یہ ٹوائے نہیں ہے، ہم نے اس کو یوزیبل بنانا ہے اور ہر فیچر فنکشن جو ہے نا ورک کرنا چاہیے، اس کو پراپر ڈیپ آڈٹ کر کے اس کو فیکس کرو اس کے جو بھی بگ ہیں۔
+
+### Root Causes Fixed & Real `deploy/1-php-mariadb-hosting/` Verification (`test-deploy-prod.mjs` at `360x780`)
+1. **Model Switcher & Sources Containing-Block Bug (`ChatStudio.tsx`):**
+   - **Root Cause:** `backdrop-blur-md` on the sticky composer dock (`sticky bottom-0 ... backdrop-blur-md`) created a CSS containing block, trapping `max-sm:fixed` popovers inside the `85px` footer box and clipping the Close (`X`) button & model descriptions.
+   - **Fix:** Removed `backdrop-blur-md` from the sticky footer and promoted both **Choose AI Model** (`showComposerDropdown`) and **Knowledge Base Sources (@)** (`showSourcePicker`) into full `<BottomSheet>` drawers with top-right `34x34px` Close (`X`) buttons, swipe-to-dismiss, and clear 2-line descriptions. Also un-hid the live `status / runtimeStats` bar on mobile (`flex` instead of `hidden sm:flex`).
+2. **Mobile PWA Chat Inference Stability & Execution Status (`ChatStudio.tsx`):**
+   - Added mobile/low-VRAM WebGPU safety bypass (`isMobileUa || maxBufferMB < 256`) in `auto` mode + 25-second WebGPU init timeout watchdog falling back smoothly to `wasm-transformers`.
+   - Fixed `markInferStepDone()` & `autoSpeakReplies` across ALL 4 inference backends (`local-server`, `webgpu-webllm`, `wllama-gguf`, `wasm-transformers`) and removed error text `line-clamp-2` truncation.
+3. **360px Mobile Header Overflow, Button Overlap & Small Fonts (`AppShell.tsx`, `ThemeToggle`, `typography.css`):**
+   - Fixed `Menu` clipping (`r: 393px` -> `343px`) and crushed `0px` header title (`149px` now) by compacting `<ThemeToggle compact />`, moving `Search` & `Telemetry` quick triggers cleanly inside the Right-Handed drawer, and grouping mobile composer attachment/OCR/@ tools inside a clean Attach `<Dropdown>`.
+   - Cleaned duplicate `@theme` keys in `typography.css` and bumped readable baseline ramp (`caption-2: 13px`, `caption-1: 14px`, `body-2: 15px`, `body: 16px`).
+4. **Shared PHP Subdirectory `.htaccess` & Service Worker Stale Cache (`public/.htaccess`, `public/sw.js`):**
+   - Added directory trailing-slash redirect (`RewriteRule ^(.*[^/])$ $1/ [L,R=301]`), explicit `.php` bypass (`RewriteCond %{REQUEST_URI} \.php$ [NC]`), `no-cache` headers for `sw.js`/`index.html`/`manifest.webmanifest`, and upgraded `sw.js` (`localmind-pwa-shell-v5`) to Network-First for HTML/app shell so PHP/static updates deploy immediately without stale cache collisions.
+5. **PC Urdu TTS Full-Reply & Thinking Cleanup (`voice.ts`, `ChatStudio.tsx`, `tests/core.test.ts`):**
+   - Updated `stripMarkdownForSpeech()` to remove `[Thinking]` / `<think>` / `[Source: ...]` blocks before speaking, chunked utterances into `<= 160`-char sentences (`splitSpeechChunks()`) so Windows Chrome never truncates long replies, wired `onStart` / `onEnd` callbacks on `Listen` / `اردو سنیں`, and added `urduToRomanForEnglishTts()` fallback ONLY when Windows Chrome has zero Urdu/Hindi/Arabic/Persian voices installed (avoiding silent skipping of Urdu glyphs by English voices).
+6. **Verified `deploy/1-php-mariadb-hosting/` at `/ai/` in `360x780` Chrome:**
+   - `headerAudit`: `overlaps: []`, `headerTitleWidth: 149px`, `Menu.right: 343px`.
+   - `composerAudit`: 5 non-overlapping buttons (`overlaps: []`).
+   - `modelSheetRect`: `width: 360, height: 780, isBackdropTrapped: false, closedCleanly: true`, `chatReplyOk: true`, zero failed requests, zero console errors.
+   - `pnpm test`: `7 pass, 0 fail`. `pnpm run build`: `exit 0`.

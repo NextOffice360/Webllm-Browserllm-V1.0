@@ -107,7 +107,7 @@ export function useBoardTheme(): ThemeMode {
   return useSyncExternalStore(subscribeTheme, storedTheme, () => 'dark');
 }
 
-export function ThemeToggle({ className }: { className?: string }) {
+export function ThemeToggle({ className, compact = false }: { className?: string; compact?: boolean }) {
   const theme = useBoardTheme();
   const btnRef = useRef<HTMLButtonElement>(null);
 
@@ -160,12 +160,13 @@ export function ThemeToggle({ className }: { className?: string }) {
       aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
       title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
       className={cx(
-        'inline-flex items-center gap-2 rounded-xl border border-border-button-default bg-background-primary-default px-2.5 py-1.5 text-caption-1-medium text-text-secondary transition-colors duration-150 hover:bg-background-primary-hover hover:text-text-primary active:bg-background-primary-active',
+        'inline-flex items-center justify-center gap-2 rounded-xl border border-border-button-default bg-background-primary-default text-caption-1-medium text-text-secondary transition-colors duration-150 hover:bg-background-primary-hover hover:text-text-primary active:bg-background-primary-active',
+        compact ? 'min-h-[38px] min-w-[38px] p-1.5' : 'px-2.5 py-1.5',
         className
       )}
     >
       {isDark ? <RiSunLine className="size-4 text-amber-400" /> : <RiMoonLine className="size-4" />}
-      <span>{isDark ? 'Light' : 'Dark'}</span>
+      {!compact && <span>{isDark ? 'Light' : 'Dark'}</span>}
     </button>
   );
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'localmind-pwa-shell-v3';
+const CACHE_NAME = 'localmind-pwa-shell-v5';
 const APP_SHELL_FILES = [
   './',
   './index.html',
@@ -40,35 +40,69 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Never intercept cross-origin model CDN Range downloads, Vite HMR, or PHP API calls
+  // Never intercept cross-origin CDN Range downloads, Vite HMR, or PHP endpoints
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.includes('php-api/') || url.pathname.includes('/@')) return;
+  if (
+    url.pathname.includes('php-api/') ||
+    url.pathname.endsWith('.php') ||
+    url.pathname.includes('/@')
+  ) {
+    return;
+  }
   if (req.headers.has('range')) return;
 
-  // Navigation requests: network first with cached index.html offline fallback
+  // Navigation requests: network-first with cached ./index.html fallback offline
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(async () => {
-        const cached = await caches.match('./index.html');
-        return cached || Response.error();
-      })
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(async () => {
+          const cached = await caches.match('./index.html');
+          return cached || Response.error();
+        })
     );
     return;
   }
 
-  // Same-origin built assets: cache-first with background refresh & safe offline fallback
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((res) => {
+  // Heavy WASM binaries & hashed assets: cache-first if hash-immutable, else network-first
+  const isHashedAsset =
+    url.pathname.includes('/assets/') && /-[A-Za-z0-9_-]{6,}\.(js|css|mjs|wasm)$/.test(url.pathname);
+
+  if (isHashedAsset) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
           if (res && res.status === 200 && res.type === 'basic') {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
           }
           return res;
-        })
-        .catch(() => cached || Response.error());
-      return cached || networkFetch;
-    })
+        });
+      })
+    );
+    return;
+  }
+
+  // App shell metadata/icons/manifest: network-first so PHP / Netlify uploads take effect immediately
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(async () => {
+        const cached = await caches.match(req);
+        return cached || Response.error();
+      })
   );
 });

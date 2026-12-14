@@ -17,7 +17,10 @@ import {
 } from '../src/services/ai/localServerClient.ts';
 import {
   containsDevanagari,
+  splitSpeechChunks,
+  stripMarkdownForSpeech,
   transliterateDevanagariToUrdu,
+  urduToRomanForEnglishTts,
 } from '../src/services/media/voice.ts';
 
 test('evaluateSafeArithmetic handles valid math and rejects code injection', () => {
@@ -184,4 +187,25 @@ test('Urdu voice normalizer detects and converts Devanagari script to Pakistani 
   assert.equal(containsDevanagari(converted), false);
   assert.match(converted, /[\u0600-\u06FF]/);
   assert.equal(transliterateDevanagariToUrdu('پاکستان زندہ باد'), 'پاکستان زندہ باد');
+});
+
+test('TTS speech extractor strips [Thinking]/<think>, chunks long Urdu text & converts fallback', () => {
+  const dirty = '[Thinking]\nInternal chain of thought\n\n<think>hidden</think>**السلام علیکم!** [Source: doc.pdf] آپ کیسے ہیں؟';
+  const cleaned = stripMarkdownForSpeech(dirty);
+  assert.equal(cleaned.includes('Internal chain of thought'), false);
+  assert.equal(cleaned.includes('hidden'), false);
+  assert.equal(cleaned.includes('Source: doc.pdf'), false);
+  assert.ok(cleaned.includes('السلام علیکم'));
+  assert.ok(cleaned.includes('آپ کیسے ہیں'));
+
+  const longUrdu = 'یہ ایک طویل اردو جواب ہے جو کئی جملوں پر مشتمل ہے۔ '.repeat(6);
+  const chunks = splitSpeechChunks(longUrdu, 120);
+  assert.ok(chunks.length >= 2);
+  for (const ch of chunks) {
+    assert.ok(ch.length <= 120);
+  }
+
+  const roman = urduToRomanForEnglishTts('السلام علیکم آپ کیسے ہیں');
+  assert.ok(roman.length > 5);
+  assert.equal(/[\u0600-\u06FF]/.test(roman), false);
 });

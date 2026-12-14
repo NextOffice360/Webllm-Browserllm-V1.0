@@ -253,12 +253,6 @@ export default function ChatStudio({
       setShowSourcePicker(false);
     },
   });
-
-  const modelPickerSwipe = useSwipe({
-    disabled: !showComposerDropdown,
-    threshold: 38,
-    onSwipeDown: () => setShowComposerDropdown(false),
-  });
   const [partialDownloads, setPartialDownloads] = useState<DownloadMeta[]>([]);
 
   const [ggufFiles, setGgufFiles] = useState<File[]>([]);
@@ -307,8 +301,28 @@ export default function ChatStudio({
   const teardownQueueRef = useRef<Promise<void>>(Promise.resolve());
   const loadSessionIdRef = useRef(0);
   const isLoadingModelRef = useRef(false);
+  const inferStartedAtRef = useRef<number>(0);
   const activeThreadIdRef = useRef(activeThreadId);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const markInferStepDone = useCallback((durationMs?: number, failedDetail?: string) => {
+    setExecutionSteps((prev) =>
+      prev.map((s) =>
+        s.id === 'infer'
+          ? {
+              ...s,
+              status: failedDetail ? ('error' as const) : ('done' as const),
+              detail: failedDetail ?? s.detail,
+              durationMs:
+                durationMs ??
+                (inferStartedAtRef.current
+                  ? Math.round(performance.now() - inferStartedAtRef.current)
+                  : undefined),
+            }
+          : s
+      )
+    );
+  }, []);
 
   const refreshPartialDownloads = useCallback(async () => {
     const [items, inv] = await Promise.all([
@@ -724,15 +738,29 @@ export default function ChatStudio({
               void persistMessages(activeThreadIdRef.current, next);
               return next;
             });
+            markInferStepDone();
             if (payload?.stats) setRuntimeStats(String(payload.stats));
             setIsGenerating(false);
+            if (settings.autoSpeakReplies && finalText) {
+              speakText(finalText, settings.voiceLang, {
+                rate: settings.ttsRate,
+                voiceUri: settings.ttsVoiceUri || undefined,
+                onNotice: (m) => toast.info(m),
+              });
+            }
           } else if (type === 'error') {
             const msg = String(payload);
             setIsGenerating(false);
+            markInferStepDone(undefined, msg);
             if (!settled) {
               settled = true;
               reject(new Error(msg));
             } else {
+              setMessages((prev) =>
+                prev.length > 0 && prev[prev.length - 1].role === 'assistant' && !prev[prev.length - 1].content.trim()
+                  ? prev.slice(0, -1)
+                  : prev
+              );
               setErrorMsg(msg);
             }
           }
@@ -744,7 +772,7 @@ export default function ChatStudio({
         });
       });
     },
-    [persistMessages]
+    [markInferStepDone, persistMessages, settings.autoSpeakReplies, settings.ttsRate, settings.ttsVoiceUri, settings.voiceLang]
   );
 
   const loadWebLLMEngine = useCallback(
@@ -757,13 +785,37 @@ export default function ChatStudio({
       });
       webllmWorkerRef.current = worker;
 
-      const engine = await CreateWebWorkerMLCEngine(worker, webllmModelId, {
-        initProgressCallback: (report) => {
-          const snap = fromWebLLMReport(report);
-          setLoadProgress(snap);
-          setStatus(snap.phaseLabel);
-        },
+      let progressSeen = false;
+      let timedOut = false;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        const timer = window.setInterval(() => {
+          if (progressSeen) {
+            window.clearInterval(timer);
+            return;
+          }
+        }, 1000);
+        window.setTimeout(() => {
+          window.clearInterval(timer);
+          if (!progressSeen) {
+            timedOut = true;
+            worker.terminate();
+            reject(new Error('WebGPU model initialization timed out — switching to CPU mode.'));
+          }
+        }, 25000);
       });
+
+      const engine = await Promise.race([
+        CreateWebWorkerMLCEngine(worker, webllmModelId, {
+          initProgressCallback: (report) => {
+            if (timedOut) return;
+            progressSeen = true;
+            const snap = fromWebLLMReport(report);
+            setLoadProgress(snap);
+            setStatus(snap.phaseLabel);
+          },
+        }),
+        timeoutPromise,
+      ]);
 
       webllmEngineRef.current = engine;
       loadedModeRef.current = modelKey;
@@ -1041,9 +1093,20 @@ export default function ChatStudio({
       await teardownEngines();
       const mySessionId = loadSessionIdRef.current;
 
+      const isMobileUa =
+        typeof window !== 'undefined' &&
+        (window.innerWidth < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+      const hasEnoughGpuBuffer =
+        capabilities?.maxBufferMB === null || capabilities?.maxBufferMB === undefined
+          ? !isMobileUa
+          : capabilities.maxBufferMB >= 256;
+
       const tryWebGPU =
         preference === 'webgpu' ||
-        (preference === 'auto' && (capabilities?.webgpuAvailable ?? true));
+        (preference === 'auto' &&
+          Boolean(capabilities?.webgpuAvailable) &&
+          !isMobileUa &&
+          hasEnoughGpuBuffer);
 
       try {
         if (tryWebGPU) {
@@ -1445,6 +1508,7 @@ export default function ChatStudio({
       }
     }
 
+    inferStartedAtRef.current = performance.now();
     setIsGenerating(true);
 
     // Keep recent 8 turns so context prefill & Live Cloud HTTP payloads remain fast
@@ -1569,6 +1633,7 @@ export default function ChatStudio({
           { role: 'assistant', content: fullReply || '(empty)', citations: msgCitations },
         ];
         await persistMessages(targetThreadId, finalMsgs);
+        markInferStepDone();
         setRuntimeStats(await webllmEngineRef.current.runtimeStatsText());
         if (settings.autoSpeakReplies && fullReply) {
           speakText(fullReply, settings.voiceLang, {
@@ -1655,9 +1720,17 @@ export default function ChatStudio({
         ];
         await persistMessages(targetThreadId, finalMsgs);
         const sec = Math.max((performance.now() - startedAt) / 1000, 0.01);
+        markInferStepDone(Math.round(sec * 1000));
         setRuntimeStats(
           `Local GGUF (WASM) · ${(tokenHits / sec).toFixed(1)} tok/s · ${sec.toFixed(1)}s`
         );
+        if (settings.autoSpeakReplies && fullReply) {
+          speakText(fullReply, settings.voiceLang, {
+            rate: settings.ttsRate,
+            voiceUri: settings.ttsVoiceUri || undefined,
+            onNotice: (m) => toast.info(m),
+          });
+        }
       } catch (err) {
         if (err instanceof Error && err.name === 'WllamaAbortError') {
           await persistMessages(targetThreadId, [
@@ -2092,7 +2165,7 @@ export default function ChatStudio({
         >
           <div className="flex min-w-0 flex-1 items-start gap-2">
             <RiErrorWarningLine className="mt-0.5 size-4 shrink-0" />
-            <p className="line-clamp-2 break-words">{errorMsg}</p>
+            <p className="break-words">{errorMsg}</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {isChatModelKey(modelMode) && enginePreference !== 'wasm' && (
@@ -2353,12 +2426,13 @@ export default function ChatStudio({
                             stopSpeaking();
                             setSpeakingIdx(null);
                           } else {
-                            const ok = speakText(msg.content, settings.voiceLang, {
+                            speakText(msg.content, settings.voiceLang, {
                               rate: settings.ttsRate,
                               voiceUri: settings.ttsVoiceUri || undefined,
+                              onStart: () => setSpeakingIdx(idx),
+                              onEnd: () => setSpeakingIdx((curr) => (curr === idx ? null : curr)),
                               onNotice: (m) => toast.info(m),
                             });
-                            if (ok) setSpeakingIdx(idx);
                           }
                         }}
                         title={
@@ -2384,17 +2458,23 @@ export default function ChatStudio({
                       <button
                         type="button"
                         onClick={() => {
-                          const ok = speakText(msg.content, 'ur-PK', {
-                            rate: settings.ttsRate,
-                            voiceUri: settings.ttsVoiceUri || undefined,
-                            onNotice: (m) => toast.info(m),
-                          });
-                          if (ok) setSpeakingIdx(idx);
+                          if (speakingIdx === idx) {
+                            stopSpeaking();
+                            setSpeakingIdx(null);
+                          } else {
+                            speakText(msg.content, 'ur-PK', {
+                              rate: settings.ttsRate,
+                              voiceUri: settings.ttsVoiceUri || undefined,
+                              onStart: () => setSpeakingIdx(idx),
+                              onEnd: () => setSpeakingIdx((curr) => (curr === idx ? null : curr)),
+                              onNotice: (m) => toast.info(m),
+                            });
+                          }
                         }}
-                        title="Read in Urdu voice (ur-PK)"
+                        title="Read full reply in Urdu (ur-PK)"
                         className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary opacity-90 transition hover:text-accent-500 group-hover:opacity-100"
                       >
-                        <span>اردو سنیں</span>
+                        <span>{speakingIdx === idx ? 'بند کریں' : 'اردو سنیں'}</span>
                       </button>
                     </div>
                   )}
@@ -2407,8 +2487,8 @@ export default function ChatStudio({
         )}
       </div>
 
-      {/* Sticky Bottom Floating Composer & Live Progress Dock */}
-      <div className="sticky bottom-0 z-10 flex shrink-0 flex-col gap-1.5 bg-background-full/90 pt-1 backdrop-blur-md">
+      {/* Sticky Bottom Floating Composer & Live Progress Dock (no backdrop-blur on wrapper so popovers aren't trapped) */}
+      <div className="sticky bottom-0 z-10 flex shrink-0 flex-col gap-1.5 bg-background-full pt-1">
         {isLoadingModel && (
           <ProgressPanel
             progress={loadProgress}
@@ -2501,57 +2581,45 @@ export default function ChatStudio({
           className="hidden"
         />
 
-        {/* ChatGPT / Claude Style 2-Tier Composer + Inline Model Dropdown & @ Mention Picker */}
+        {/* ChatGPT / Claude Style 2-Tier Composer + Inline @ Mention Autocomplete */}
         <div ref={composerMenuRef} className="relative">
-          {(mentionFilter !== null || showSourcePicker) && (
-            <>
-              <div
-                aria-hidden
-                onClick={() => {
-                  setMentionFilter(null);
-                  setShowSourcePicker(false);
-                }}
-                className="fixed inset-0 z-40 bg-black/45 sm:hidden"
-              />
-              <div
-                {...sourcePickerSwipe}
-                role="listbox"
-                aria-label="Reference Knowledge Base Sources"
-                className="pb-safe absolute bottom-full left-0 z-50 mb-2 w-[min(94vw,420px)] max-h-[60dvh] overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-2.5 shadow-2xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-2 max-sm:mb-0 max-sm:w-auto max-sm:rounded-3xl"
-              >
-                <div className="mb-1.5 flex justify-center sm:hidden">
-                  <span className="h-1.5 w-10 rounded-full bg-border-button-default" aria-hidden />
-                </div>
-                <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-separator-border px-1.5 pb-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
-                      Sources (@)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setUseKnowledgeBase((v) => !v)}
-                      className={cx(
-                        'rounded-md border px-1.5 py-0.5 text-caption-2-semibold',
-                        useKnowledgeBase
-                          ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
-                          : 'border-border-button-default text-text-tertiary'
-                      )}
-                    >
-                      Auto RAG: {useKnowledgeBase ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
+          {mentionFilter !== null && (
+            <div
+              {...sourcePickerSwipe}
+              role="listbox"
+              aria-label="Reference Knowledge Base Sources"
+              className="absolute bottom-full left-0 z-40 mb-2 w-[min(94vw,420px)] max-h-[50dvh] overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-2.5 shadow-2xl"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-separator-border px-1.5 pb-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
+                    Sources (@)
+                  </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setMentionFilter(null);
-                      setShowSourcePicker(false);
-                    }}
-                    aria-label="Close sources picker"
-                    className="inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
+                    onClick={() => setUseKnowledgeBase((v) => !v)}
+                    className={cx(
+                      'rounded-md border px-2 py-0.5 text-caption-2-semibold',
+                      useKnowledgeBase
+                        ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
+                        : 'border-border-button-default text-text-tertiary'
+                    )}
                   >
-                    <RiCloseLine className="size-4" />
+                    Auto RAG: {useKnowledgeBase ? 'ON' : 'OFF'}
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMentionFilter(null);
+                    setShowSourcePicker(false);
+                  }}
+                  aria-label="Close sources picker"
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
+                >
+                  <RiCloseLine className="size-4" />
+                </button>
+              </div>
               {filteredMentionDocs.length > 0 ? (
                 <div className="space-y-1">
                   {filteredMentionDocs.map((doc) => {
@@ -2560,7 +2628,7 @@ export default function ChatStudio({
                       <button
                         key={doc.id}
                         type="button"
-                        onClick={() => handleTogglePinSource(doc, mentionFilter !== null)}
+                        onClick={() => handleTogglePinSource(doc, true)}
                         className={cx(
                           'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors',
                           isPinned
@@ -2580,7 +2648,7 @@ export default function ChatStudio({
                         {isPinned ? (
                           <Chip variant="caption" color="purple">Pinned</Chip>
                         ) : (
-                          <span className="text-caption-2-semibold text-accent-500">@ Cite</span>
+                          <span className="shrink-0 text-caption-2-semibold text-accent-500">@ Cite</span>
                         )}
                       </button>
                     );
@@ -2604,233 +2672,7 @@ export default function ChatStudio({
                   )}
                 </div>
               )}
-              </div>
-            </>
-          )}
-
-          {showComposerDropdown && (
-            <>
-              <div
-                aria-hidden
-                onClick={() => setShowComposerDropdown(false)}
-                className="fixed inset-0 z-40 bg-black/45 sm:hidden"
-              />
-              <div
-                {...modelPickerSwipe}
-                role="menu"
-                aria-label="Switch AI Model"
-                className="pb-safe absolute bottom-full left-0 z-50 mb-2 w-[min(94vw,420px)] max-h-[65dvh] overflow-y-auto overscroll-contain rounded-2xl border border-border-button-default bg-background-primary-default p-2.5 shadow-2xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-2 max-sm:mb-0 max-sm:w-auto max-sm:rounded-3xl"
-              >
-                <div className="mb-1.5 flex justify-center sm:hidden">
-                  <span className="h-1.5 w-10 rounded-full bg-border-button-default" aria-hidden />
-                </div>
-                <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-separator-border px-1.5 pb-1.5">
-                  <span className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
-                    Switch AI Model · Swipe down to close
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowComposerDropdown(false)}
-                    aria-label="Close model switcher"
-                    className="inline-flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary"
-                  >
-                    <RiCloseLine className="size-4" />
-                  </button>
-                </div>
-              {/* Standard Edge Presets */}
-              <div className="px-2 py-1 text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
-                Standard Edge Models (WebGPU / CPU)
-              </div>
-              <div className="space-y-1">
-                {(Object.keys(CHAT_MODELS) as ChatModelKey[]).map((key) => {
-                  const item = CHAT_MODELS[key];
-                  const selected = modelMode === key;
-                  const isWebGpuCached = Boolean(vault?.cachedWebLLMKeys.includes(key));
-                  const isCpuCached = Boolean(vault?.cachedOnnxKeys.includes(key));
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      disabled={isLoadingModel || isGenerating}
-                      onClick={() => void handleSelectMode(key)}
-                      className={cx(
-                        'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors disabled:opacity-50',
-                        selected
-                          ? 'bg-accent-500/12 text-text-primary'
-                          : 'text-text-secondary hover:bg-background-secondary-default hover:text-text-primary'
-                      )}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-body-2-semibold text-text-primary">
-                          <span>{item.label}</span>
-                          <span className="rounded bg-background-secondary-default px-1.5 py-0.5 text-caption-2-medium text-text-tertiary">
-                            {item.params}
-                          </span>
-                          {(isWebGpuCached || isCpuCached) && (
-                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-caption-2-semibold text-emerald-500">
-                              Cached {isWebGpuCached && isCpuCached ? 'GPU+CPU' : isWebGpuCached ? 'GPU' : 'CPU'}
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate text-caption-2-regular text-text-secondary">
-                          {item.recommendedFor}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-caption-2-medium text-text-tertiary">
-                          {item.approxDownloadLabel}
-                        </span>
-                        {selected && <RiCheckLine className="size-4 text-accent-500" />}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Dolphin 3.0 Uncensored Auto-Downloadable GGUFs */}
-              <div className="mt-2 flex items-center justify-between border-t border-separator-border px-2 pt-2 pb-1">
-                <span className="inline-flex items-center gap-1 text-caption-2-semibold uppercase tracking-wider text-amber-500">
-                  <Flame className="size-3" />
-                  Uncensored All-in-One · Dolphin 3.0
-                </span>
-                <span className="text-caption-2-regular text-text-tertiary">Auto-download</span>
-              </div>
-              <div className="space-y-1">
-                {(Object.keys(DOLPHIN_MODELS) as DolphinModelKey[]).map((key) => {
-                  const item = DOLPHIN_MODELS[key];
-                  const selected = modelMode === key;
-                  const isCached = vault ? findCachedDolphinInVault(vault, key) : cachedGgufUrls.includes(item.url);
-                  const partial = partialDownloads.find((p) => p.url === item.url);
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      disabled={isLoadingModel || isGenerating}
-                      onClick={() => void handleSelectMode(key)}
-                      className={cx(
-                        'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors disabled:opacity-50',
-                        selected
-                          ? 'bg-accent-500/12 text-text-primary'
-                          : 'text-text-secondary hover:bg-background-secondary-default hover:text-text-primary'
-                      )}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-body-2-semibold text-text-primary">
-                          <span>{item.shortLabel}</span>
-                          {item.badge && (
-                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-caption-2-semibold text-amber-500">
-                              {item.badge}
-                            </span>
-                          )}
-                          {isCached && (
-                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-caption-2-semibold text-emerald-500">
-                              Cached
-                            </span>
-                          )}
-                          {partial && !isCached && (
-                            <span className="rounded bg-accent-500/15 px-1.5 py-0.5 text-caption-2-semibold text-accent-500">
-                              {(partial.loadedBytes / (1024 * 1024)).toFixed(0)} MB saved
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate text-caption-2-regular text-text-secondary">
-                          {item.quant} · {item.recommendedFor}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-caption-2-medium text-text-tertiary">
-                          {item.approxDownloadLabel}
-                        </span>
-                        {selected && <RiCheckLine className="size-4 text-accent-500" />}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Local Server + Local Disk .gguf + Studio Sheet Footer */}
-              <div className="mt-2 space-y-1 border-t border-separator-border pt-2">
-                {settings.localServer.enabled && (
-                  <button
-                    type="button"
-                    disabled={isLoadingModel || isGenerating}
-                    onClick={() => void handleSelectMode('local-server')}
-                    className={cx(
-                      'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors',
-                      modelMode === 'local-server'
-                        ? 'bg-accent-500/12 text-text-primary'
-                        : 'text-text-secondary hover:bg-background-secondary-default hover:text-text-primary'
-                    )}
-                  >
-                    <span className="inline-flex items-center gap-2 text-body-2-semibold text-text-primary">
-                      <Server className="size-4 text-emerald-500" />
-                      {settings.localServer.modelName || 'Local Companion Server'}
-                    </span>
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-caption-2-semibold text-emerald-500">
-                      Fast Native
-                    </span>
-                  </button>
-                )}
-                {vault && vault.folderFiles.length > 0 && (
-                  <div className="space-y-1 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-1.5">
-                    <div className="px-1.5 text-caption-2-semibold text-emerald-500">
-                      Detected in &ldquo;{vault.linkedFolderName}&rdquo; ({vault.folderFiles.length} GGUF)
-                    </div>
-                    {vault.folderFiles.slice(0, 4).map((f) => (
-                      <button
-                        key={f.name}
-                        type="button"
-                        disabled={isLoadingModel || isGenerating}
-                        onClick={() => {
-                          setShowComposerDropdown(false);
-                          setGgufFiles([f.file]);
-                          setModelMode('local-gguf');
-                          void loadLocalGgufFiles([f.file], 'local-gguf');
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-caption-1-medium text-text-primary hover:bg-background-secondary-default"
-                      >
-                        <span className="truncate">{f.name}</span>
-                        <span className="shrink-0 text-caption-2-regular text-text-tertiary">
-                          {(f.sizeBytes / (1024 * 1024)).toFixed(0)} MB
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  disabled={isLoadingModel || isGenerating}
-                  onClick={() => {
-                    setShowComposerDropdown(false);
-                    ggufInputRef.current?.click();
-                  }}
-                  className={cx(
-                    'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors',
-                    modelMode === 'local-gguf'
-                      ? 'bg-accent-500/12 text-text-primary'
-                      : 'text-text-secondary hover:bg-background-secondary-default hover:text-text-primary'
-                  )}
-                >
-                  <span className="inline-flex items-center gap-2 text-body-2-semibold text-text-primary">
-                    <HardDrive className="size-4 text-accent-500" />
-                    Choose Local .gguf from Disk
-                  </span>
-                  <span className="text-caption-2-medium text-text-tertiary">Custom file</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowComposerDropdown(false);
-                    setShowControlsSheet(true);
-                  }}
-                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-caption-1-semibold text-accent-500 hover:bg-background-secondary-default"
-                >
-                  <span>More options, tuning &amp; exports</span>
-                  <span>Studio Controls →</span>
-                </button>
-              </div>
-              </div>
-            </>
+            </div>
           )}
 
           <ComposerLoader active={isLoadingModel || isGenerating} radius={22}>
@@ -2891,14 +2733,46 @@ export default function ChatStudio({
                   settings.oneHandedRight ? 'flex-row' : 'flex-row'
                 )}
               >
-                <div className="flex items-center gap-0.5">
+                {/* Left Cluster: Mobile unified attach menu + Desktop direct buttons + Model Switcher */}
+                <div className="flex min-w-0 items-center gap-1">
+                  <div className="sm:hidden">
+                    <Dropdown>
+                      <DropdownTrigger
+                        aria-label="Attach files, camera OCR, or knowledge sources"
+                        className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-secondary-default text-text-primary hover:bg-background-secondary-hover"
+                      >
+                        <RiAttachment2 className="size-4" />
+                      </DropdownTrigger>
+                      <DropdownPopover aria-label="Attachments & Sources" placement="top start">
+                        <DropdownItem onSelect={() => attachFileInputRef.current?.click()}>
+                          <span>Attach PDF, Word, Excel, Image</span>
+                        </DropdownItem>
+                        <DropdownItem onSelect={() => cameraAttachRef.current?.click()}>
+                          <span>Camera Scan (Urdu / English OCR)</span>
+                        </DropdownItem>
+                        <DropdownItem
+                          onSelect={() => {
+                            setShowSourcePicker(true);
+                            setShowComposerDropdown(false);
+                            setMentionFilter(null);
+                          }}
+                        >
+                          <span>Pin Knowledge Sources (@ {selectedSources.length})</span>
+                        </DropdownItem>
+                        <DropdownItem onSelect={() => setUseKnowledgeBase((v) => !v)}>
+                          <span>Auto Knowledge Grounding: {useKnowledgeBase ? 'ON' : 'OFF'}</span>
+                        </DropdownItem>
+                      </DropdownPopover>
+                    </Dropdown>
+                  </div>
+
                   <button
                     type="button"
                     disabled={isLoadingModel || isGenerating}
                     onClick={() => attachFileInputRef.current?.click()}
                     title="Attach PDF, Word, Excel, Image OCR, CSV, Markdown, or code"
                     aria-label="Attach document or image for OCR"
-                    className="inline-flex size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
+                    className="hidden size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40 sm:inline-flex"
                   >
                     <RiAttachment2 className="size-4" />
                   </button>
@@ -2909,7 +2783,7 @@ export default function ChatStudio({
                     onClick={() => cameraAttachRef.current?.click()}
                     title="Camera scan / Image OCR (English & Urdu)"
                     aria-label="Scan with camera for OCR"
-                    className="inline-flex size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40"
+                    className="hidden size-8.5 shrink-0 items-center justify-center rounded-xl text-text-secondary transition hover:bg-background-secondary-default hover:text-text-primary disabled:opacity-40 sm:inline-flex"
                   >
                     <Camera className="size-4" />
                   </button>
@@ -2923,25 +2797,19 @@ export default function ChatStudio({
                     }}
                     title="Mention / Pin Knowledge Base document (@)"
                     className={cx(
-                      'inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-caption-2-semibold transition',
+                      'hidden h-8 items-center gap-1 rounded-xl border px-2 text-caption-2-semibold transition sm:inline-flex',
                       selectedSources.length > 0 || showSourcePicker
                         ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
                         : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
                     )}
                   >
                     <RiBookOpenLine className="size-3.5" />
-                    <span className="hidden sm:inline">
+                    <span>
                       @{selectedSources.length > 0 ? ` ${selectedSources.length}` : ' Sources'}
                     </span>
-                    {selectedSources.length > 0 && (
-                      <span className="sm:hidden">{selectedSources.length}</span>
-                    )}
                   </button>
-                </div>
 
-                {/* Right-Hand Thumb Zone: Model Picker + UR/EN + Mic + Send/Stop */}
-                <div className="flex min-w-0 items-center gap-1">
-                  {/* Inline ChatGPT/Claude Model Switcher Dropdown Trigger */}
+                  {/* Model Switcher BottomSheet Trigger */}
                   <button
                     type="button"
                     disabled={isLoadingModel || isGenerating}
@@ -2952,19 +2820,22 @@ export default function ChatStudio({
                     aria-expanded={showComposerDropdown}
                     title="Switch AI model (Built-in, Dolphin Uncensored, or Local .gguf)"
                     className={cx(
-                      'inline-flex h-8 min-w-0 items-center gap-1 rounded-xl border px-2 text-caption-1-semibold transition disabled:opacity-50',
+                      'inline-flex h-9 sm:h-8 min-w-0 items-center gap-1 rounded-xl border px-2.5 sm:px-2 text-caption-1-semibold transition disabled:opacity-50',
                       showComposerDropdown
                         ? 'border-accent-500 bg-accent-500/12 text-accent-500'
                         : 'border-border-button-default bg-background-secondary-default text-text-primary hover:border-accent-500/50'
                     )}
                   >
                     {activeDolphinSpec && <Flame className="size-3.5 shrink-0 text-amber-500" />}
-                    <span className="max-w-[92px] truncate sm:max-w-[175px]">
+                    <span className="max-w-[116px] truncate sm:max-w-[175px]">
                       {compactModelName}
                     </span>
                     <ChevronDown className="size-3.5 shrink-0 text-text-secondary" />
                   </button>
+                </div>
 
+                {/* Right-Hand Thumb Zone: UR/EN + Mic + Send/Stop */}
+                <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     disabled={isLoadingModel || isGenerating}
@@ -2974,7 +2845,7 @@ export default function ChatStudio({
                       })
                     }
                     title="Switch Voice Language (Urdu ur-PK / English en-US)"
-                    className="inline-flex h-8 items-center rounded-xl border border-border-button-default bg-background-secondary-default px-2 text-caption-2-semibold text-text-secondary hover:text-text-primary"
+                    className="inline-flex h-9 sm:h-8 items-center rounded-xl border border-border-button-default bg-background-secondary-default px-2 text-caption-2-semibold text-text-secondary hover:text-text-primary"
                   >
                     {VOICE_LANGUAGES.find((v) => v.code === settings.voiceLang)?.shortLabel ?? 'UR'}
                   </button>
@@ -2986,7 +2857,7 @@ export default function ChatStudio({
                     title={`Voice input (${settings.voiceLang})`}
                     aria-label={isListeningVoice ? 'Stop voice dictation' : 'Start voice dictation'}
                     className={cx(
-                      'inline-flex size-8.5 shrink-0 items-center justify-center rounded-xl transition disabled:opacity-40',
+                      'inline-flex size-9 sm:size-8.5 shrink-0 items-center justify-center rounded-xl transition disabled:opacity-40',
                       isListeningVoice
                         ? 'animate-pulse bg-status-rose-background text-status-rose-text'
                         : 'border border-border-button-default bg-background-secondary-default text-text-primary hover:text-accent-500'
@@ -2999,7 +2870,7 @@ export default function ChatStudio({
                     <button
                       type="button"
                       onClick={handleStop}
-                      className="inline-flex h-8.5 items-center gap-1 rounded-xl border border-status-rose-text/40 bg-status-rose-background px-2.5 text-caption-1-semibold text-status-rose-text hover:brightness-105"
+                      className="inline-flex h-9 sm:h-8.5 items-center gap-1 rounded-xl border border-status-rose-text/40 bg-status-rose-background px-2.5 text-caption-1-semibold text-status-rose-text hover:brightness-105"
                     >
                       <RiStopFill className="size-4" />
                       Stop
@@ -3009,7 +2880,7 @@ export default function ChatStudio({
                       type="submit"
                       disabled={isLoadingModel || !prompt.trim()}
                       aria-label="Send message"
-                      className="inline-flex size-8.5 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 text-text-white shadow-nav-selected transition hover:brightness-[1.06] disabled:opacity-40"
+                      className="inline-flex size-9 sm:size-8.5 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 text-text-white shadow-nav-selected transition hover:brightness-[1.06] disabled:opacity-40"
                     >
                       <RiArrowUpLine className="size-4" />
                     </button>
@@ -3021,11 +2892,311 @@ export default function ChatStudio({
         </div>
 
         {(runtimeStats || status) && (
-          <div className="hidden items-center justify-between gap-2 px-2 text-caption-2-regular text-text-tertiary sm:flex">
+          <div className="flex items-center justify-between gap-2 px-2 text-caption-2-regular text-text-secondary">
             <span className="truncate">{runtimeStats || status}</span>
           </div>
         )}
       </div>
+
+      {/* Dedicated Model Selection Bottom Sheet / Drawer (never shrunk or clipped, clear descriptions & Close X) */}
+      <BottomSheet
+        open={showComposerDropdown}
+        onClose={() => setShowComposerDropdown(false)}
+        title="Choose AI Model"
+        subtitle="Select which AI runs your chat — Offline Browser, Local .gguf, or Live API"
+      >
+        <div className="space-y-4">
+          {settings.localServer.enabled && (
+            <section className="space-y-2">
+              <div className="text-caption-2-semibold uppercase tracking-wider text-emerald-500">
+                Connected Fast Server / Live Cloud API
+              </div>
+              <button
+                type="button"
+                disabled={isLoadingModel || isGenerating}
+                onClick={() => {
+                  void handleSelectMode('local-server');
+                  setShowComposerDropdown(false);
+                }}
+                className={cx(
+                  'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors',
+                  modelMode === 'local-server'
+                    ? 'border-accent-500 bg-accent-500/12 text-text-primary'
+                    : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
+                )}
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-body-2-semibold text-text-primary">
+                    <Server className="size-4 shrink-0 text-emerald-500" />
+                    <span className="truncate">{settings.localServer.modelName || 'Live API Server'}</span>
+                  </div>
+                  <p className="text-caption-1-regular text-text-secondary">
+                    Fastest option — streams from {settings.localServer.baseUrl}
+                  </p>
+                </div>
+                <Chip variant="caption" color="lime">Live API</Chip>
+              </button>
+            </section>
+          )}
+
+          <section className="space-y-2">
+            <div className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
+              1. Built-In Browser AI (Runs 100% Privately On-Device)
+            </div>
+            <div className="space-y-2">
+              {(Object.keys(CHAT_MODELS) as ChatModelKey[]).map((key) => {
+                const item = CHAT_MODELS[key];
+                const selected = modelMode === key;
+                const isWebGpuCached = Boolean(vault?.cachedWebLLMKeys.includes(key));
+                const isCpuCached = Boolean(vault?.cachedOnnxKeys.includes(key));
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={isLoadingModel || isGenerating}
+                    onClick={() => void handleSelectMode(key)}
+                    className={cx(
+                      'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors disabled:opacity-50',
+                      selected
+                        ? 'border-accent-500 bg-accent-500/12 text-text-primary'
+                        : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
+                    )}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-body-2-semibold text-text-primary">
+                        <span>{item.label}</span>
+                        <Chip variant="caption" color="soft">{item.params}</Chip>
+                        {(isWebGpuCached || isCpuCached) && (
+                          <Chip variant="caption" color="lime">Cached Offline</Chip>
+                        )}
+                      </div>
+                      <p className="text-caption-1-regular text-text-secondary">
+                        {item.recommendedFor} · {item.description}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="text-caption-2-semibold text-text-tertiary">{item.approxDownloadLabel}</span>
+                      {selected && <RiCheckLine className="size-4 text-accent-500" />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-caption-2-semibold uppercase tracking-wider text-amber-500">
+                <Flame className="size-3.5" />
+                2. Uncensored Dolphin 3.0 GGUF Models
+              </span>
+              <span className="text-caption-2-regular text-text-tertiary">Auto-Resume</span>
+            </div>
+            <div className="space-y-2">
+              {(Object.keys(DOLPHIN_MODELS) as DolphinModelKey[]).map((key) => {
+                const item = DOLPHIN_MODELS[key];
+                const selected = modelMode === key;
+                const isCached = vault ? findCachedDolphinInVault(vault, key) : cachedGgufUrls.includes(item.url);
+                const partial = partialDownloads.find((p) => p.url === item.url);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={isLoadingModel || isGenerating}
+                    onClick={() => void handleSelectMode(key)}
+                    className={cx(
+                      'flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors disabled:opacity-50',
+                      selected
+                        ? 'border-accent-500 bg-accent-500/12 text-text-primary'
+                        : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
+                    )}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-body-2-semibold text-text-primary">
+                        <span>{item.shortLabel}</span>
+                        {item.badge && <Chip variant="caption" color="yellow">{item.badge}</Chip>}
+                        {isCached && <Chip variant="caption" color="lime">Cached</Chip>}
+                        {partial && !isCached && (
+                          <Chip variant="caption" color="blue">
+                            {(partial.loadedBytes / (1024 * 1024)).toFixed(0)} MB saved
+                          </Chip>
+                        )}
+                      </div>
+                      <p className="text-caption-1-regular text-text-secondary">
+                        {item.quant} · {item.recommendedFor} — {item.description}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="text-caption-2-semibold text-text-tertiary">{item.approxDownloadLabel}</span>
+                      {selected && <RiCheckLine className="size-4 text-accent-500" />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="space-y-2 border-t border-separator-border pt-3">
+            <div className="text-caption-2-semibold uppercase tracking-wider text-text-tertiary">
+              3. Load Your Own .gguf File from Device
+            </div>
+            {vault && vault.folderFiles.length > 0 && (
+              <div className="space-y-1.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-2.5">
+                <div className="text-caption-2-semibold text-emerald-500">
+                  Saved in &ldquo;{vault.linkedFolderName}&rdquo; ({vault.folderFiles.length} GGUF)
+                </div>
+                {vault.folderFiles.map((f) => (
+                  <button
+                    key={f.name}
+                    type="button"
+                    disabled={isLoadingModel || isGenerating}
+                    onClick={() => {
+                      setShowComposerDropdown(false);
+                      setGgufFiles([f.file]);
+                      setModelMode('local-gguf');
+                      void loadLocalGgufFiles([f.file], 'local-gguf');
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-border-button-default bg-background-primary-default px-3 py-2 text-left text-caption-1-medium text-text-primary hover:border-accent-500"
+                  >
+                    <span className="truncate">{f.name}</span>
+                    <span className="shrink-0 text-caption-2-semibold text-accent-500">
+                      Load ({(f.sizeBytes / (1024 * 1024)).toFixed(0)} MB)
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={isLoadingModel || isGenerating}
+              onClick={() => {
+                setShowComposerDropdown(false);
+                ggufInputRef.current?.click();
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-secondary-default p-3.5 text-left hover:border-accent-500"
+            >
+              <span className="inline-flex items-center gap-2 text-body-2-semibold text-text-primary">
+                <HardDrive className="size-4 text-accent-500" />
+                Pick Local .gguf File from Phone / PC
+              </span>
+              <span className="text-caption-2-medium text-text-tertiary">100% Offline</span>
+            </button>
+
+            <div className="flex flex-wrap gap-2 pt-2">
+              {!isReady && modelMode !== 'local-gguf' && (
+                <button
+                  type="button"
+                  disabled={isLoadingModel || isGenerating}
+                  onClick={() => {
+                    setShowComposerDropdown(false);
+                    void ensureModelLoaded(modelMode, enginePreference);
+                  }}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2.5 text-body-2-semibold text-text-white shadow-nav-selected disabled:opacity-50"
+                >
+                  <RiDownload2Line className="size-4" />
+                  Load {compactModelName} Now
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowComposerDropdown(false);
+                  setShowControlsSheet(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border-button-default bg-background-secondary-default px-3.5 py-2.5 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
+              >
+                <SlidersHorizontal className="size-4" />
+                Tuning &amp; Vault
+              </button>
+            </div>
+          </section>
+        </div>
+      </BottomSheet>
+
+      {/* Dedicated Knowledge Base Sources Picker Sheet */}
+      <BottomSheet
+        open={showSourcePicker}
+        onClose={() => setShowSourcePicker(false)}
+        title="Knowledge Base Sources (@)"
+        subtitle="Pin uploaded PDFs, OCR scans, or notes so AI cites them directly"
+      >
+        <div className="space-y-3">
+          <div className="flex items-center justify-between rounded-2xl border border-separator-border bg-background-secondary-default p-3">
+            <div>
+              <div className="text-body-2-semibold text-text-primary">Automatic Knowledge Grounding</div>
+              <div className="text-caption-1-regular text-text-secondary">
+                Matches uploaded docs automatically on every prompt
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUseKnowledgeBase((v) => !v)}
+              className={cx(
+                'rounded-xl border px-3 py-1.5 text-caption-1-semibold',
+                useKnowledgeBase
+                  ? 'border-accent-500/40 bg-accent-500/12 text-accent-500'
+                  : 'border-border-button-default bg-background-primary-default text-text-secondary'
+              )}
+            >
+              {useKnowledgeBase ? 'Enabled' : 'Disabled'}
+            </button>
+          </div>
+
+          {kbDocs.length > 0 ? (
+            <div className="space-y-2">
+              {kbDocs.map((doc) => {
+                const isPinned = selectedSources.some((s) => s.id === doc.id);
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => handleTogglePinSource(doc, false)}
+                    className={cx(
+                      'flex w-full items-center justify-between gap-2 rounded-2xl border p-3 text-left transition-colors',
+                      isPinned
+                        ? 'border-accent-500 bg-accent-500/12 text-text-primary'
+                        : 'border-border-button-default bg-background-secondary-default text-text-secondary hover:text-text-primary'
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-body-2-semibold text-text-primary">
+                        <RiFileTextLine className="size-4 shrink-0 text-accent-500" />
+                        <span className="truncate">{doc.title}</span>
+                      </div>
+                      <p className="text-caption-1-regular text-text-tertiary">
+                        {doc.fileType} · {doc.chunkCount} chunks
+                      </p>
+                    </div>
+                    {isPinned ? (
+                      <Chip variant="caption" color="purple">Pinned</Chip>
+                    ) : (
+                      <span className="shrink-0 text-caption-1-semibold text-accent-500">+ Cite</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-3 rounded-2xl border border-dashed border-border-button-default p-4 text-center">
+              <p className="text-body-2-regular text-text-secondary">
+                No documents uploaded yet. Upload PDFs, Word/Excel files, or camera scans first.
+              </p>
+              {onOpenKnowledgeBase && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSourcePicker(false);
+                    onOpenKnowledgeBase();
+                  }}
+                  className="rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2 text-caption-1-semibold text-text-white shadow-nav-selected"
+                >
+                  Open Docs &amp; OCR Studio →
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </BottomSheet>
 
       {/* Mini Context Window Budget Modal */}
       <Modal isOpen={showContextModal} onOpenChange={setShowContextModal} size="md">

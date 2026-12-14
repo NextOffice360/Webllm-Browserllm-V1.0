@@ -347,14 +347,137 @@ export interface InstalledVoiceInfo {
 }
 
 export function stripMarkdownForSpeech(raw: string): string {
-  return raw
+  // Strip hidden reasoning / thinking monologues so TTS reads the actual reply cleanly
+  let cleaned = raw
     .replace(/<details>[\s\S]*?<\/details>/gi, ' ')
-    .replace(/```[\s\S]*?```/g, ' code block omitted ')
+    .replace(/<think>[\s\S]*?<\/think>/gi, ' ');
+
+  // Remove "[Thinking]\n..." header up to the next blank line if an actual reply follows it
+  cleaned = cleaned.replace(/^\[Thinking\][\s\S]*?\n\s*\n+/i, '');
+
+  return cleaned
+    .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[Source:[^\]]*\]/gi, ' ')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
-    .replace(/[#>*_|~]+/g, ' ')
+    .replace(/^[#>*-]+\s+/gm, '')
+    .replace(/[#>*_|~`]+/g, ' ')
+    .replace(/\n{2,}/g, '۔ ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Splits long TTS responses into <=160 char sentence chunks so Windows Chromium
+ * does not silently truncate or stall mid-speech.
+ */
+export function splitSpeechChunks(text: string, maxLen = 160): string[] {
+  const normalized = text.trim();
+  if (!normalized) return [];
+  if (normalized.length <= maxLen) return [normalized];
+
+  const sentences = normalized.split(/(?<=[۔.!?؟\n])\s+/);
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const s of sentences) {
+    const part = s.trim();
+    if (!part) continue;
+    if (part.length > maxLen) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      const words = part.split(/\s+/);
+      let line = '';
+      for (const w of words) {
+        if ((line ? `${line} ${w}` : w).length > maxLen) {
+          if (line) chunks.push(line);
+          line = w;
+        } else {
+          line = line ? `${line} ${w}` : w;
+        }
+      }
+      if (line) chunks.push(line);
+      continue;
+    }
+
+    const candidate = current ? `${current} ${part}` : part;
+    if (candidate.length > maxLen) {
+      if (current) chunks.push(current);
+      current = part;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * Fallback Urdu-to-phonetic Roman transliterator used ONLY when a desktop Windows PC
+ * browser has zero Urdu/Hindi/Arabic/Persian voices installed (otherwise English voices
+ * like Microsoft David skip all Urdu characters silently).
+ */
+export function urduToRomanForEnglishTts(text: string): string {
+  const map: Record<string, string> = {
+    ا: 'a',
+    آ: 'aa',
+    ب: 'b',
+    پ: 'p',
+    ت: 't',
+    ٹ: 't',
+    ث: 's',
+    ج: 'j',
+    چ: 'ch',
+    ح: 'h',
+    خ: 'kh',
+    د: 'd',
+    ڈ: 'd',
+    ذ: 'z',
+    ر: 'r',
+    ڑ: 'r',
+    ز: 'z',
+    ژ: 'zh',
+    س: 's',
+    ش: 'sh',
+    ص: 's',
+    ض: 'z',
+    ط: 't',
+    ظ: 'z',
+    ع: 'a',
+    غ: 'gh',
+    ف: 'f',
+    ق: 'q',
+    ک: 'k',
+    گ: 'g',
+    ل: 'l',
+    م: 'm',
+    ن: 'n',
+    ں: 'n',
+    و: 'o',
+    ہ: 'h',
+    ھ: 'h',
+    ء: '',
+    ی: 'i',
+    ے: 'e',
+    ئ: 'i',
+    '۔': '. ',
+    '؟': '? ',
+    '،': ', ',
+  };
+
+  let out = '';
+  for (const ch of text) {
+    if (map[ch] !== undefined) {
+      out += map[ch];
+    } else if (/[\u064B-\u065F\u0670]/.test(ch)) {
+      // skip Arabic diacritics
+    } else {
+      out += ch;
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
 }
 
 export function getInstalledSpeechVoices(): InstalledVoiceInfo[] {
@@ -376,7 +499,11 @@ export interface SpeakOptions {
   rate?: number;
   voiceUri?: string;
   onNotice?: (message: string) => void;
+  onStart?: () => void;
+  onEnd?: () => void;
 }
+
+let activeSpeechRunId = 0;
 
 export function findBestVoiceForLang(
   targetLang: string,
@@ -405,7 +532,7 @@ export function findBestVoiceForLang(
   const sameFamily = voices.find((v) => v.lang.toLowerCase().startsWith(`${baseLang}-`) || v.lang.toLowerCase() === baseLang);
   if (sameFamily) return { voice: sameFamily, matchType: 'exact' };
 
-  // Phonetic fallback for Urdu/Arabic when OS lacks dedicated ur-PK TTS pack
+  // Prefer natural/local regional Hindi/Arabic/Persian voices if dedicated ur-PK pack is missing
   if (baseLang === 'ur') {
     const fallback = voices.find((v) => {
       const l = v.lang.toLowerCase();
@@ -426,38 +553,95 @@ export function speakText(
   const cleaned = stripMarkdownForSpeech(text);
   if (!cleaned) return false;
 
+  activeSpeechRunId += 1;
+  const myRunId = activeSpeechRunId;
   window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(cleaned);
-  // Auto-detect Urdu/Arabic script vs Latin, or honor explicit Urdu/Arabic preference
-  const hasArabicScript = /[\u0600-\u06FF]/.test(cleaned);
-  const targetLang = hasArabicScript
-    ? langHint && (langHint.startsWith('ur') || langHint.startsWith('ar'))
-      ? langHint
-      : 'ur-PK'
-    : langHint ?? 'en-US';
 
-  utterance.lang = targetLang;
-  const matched = findBestVoiceForLang(targetLang, options?.voiceUri);
-  if (matched.voice) {
-    utterance.voice = matched.voice;
-    utterance.lang = matched.voice.lang;
-  } else if (hasArabicScript && targetLang.startsWith('ur')) {
-    options?.onNotice?.(
-      'No native Urdu TTS voice detected on this OS yet. Install Windows Urdu Speech / Android Google Speech Services for clearer Urdu pronunciation.'
-    );
-  }
-  if (matched.matchType === 'regional-fallback' && matched.voice) {
-    options?.onNotice?.(
-      `Using regional fallback voice (${matched.voice.name} · ${matched.voice.lang}).`
-    );
+  const startQueue = () => {
+    if (myRunId !== activeSpeechRunId) return;
+
+    const hasArabicScript = /[\u0600-\u06FF]/.test(cleaned);
+    const targetLang = hasArabicScript
+      ? langHint && (langHint.startsWith('ur') || langHint.startsWith('ar'))
+        ? langHint
+        : 'ur-PK'
+      : langHint ?? 'en-US';
+
+    const matched = findBestVoiceForLang(targetLang, options?.voiceUri);
+    let textToSpeak = cleaned;
+    let voiceToUse = matched.voice;
+    let langToUse = matched.voice?.lang ?? targetLang;
+
+    // On Windows PC Chrome with ONLY English voices installed, English voices skip all Urdu letters.
+    // Convert Urdu script to phonetic Roman readout ONLY in that case so the entire response is heard.
+    if (hasArabicScript && !matched.voice) {
+      const voices = window.speechSynthesis.getVoices();
+      const englishFallback =
+        voices.find((v) => v.lang.toLowerCase().startsWith('en') && v.default) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en')) ||
+        voices[0] ||
+        null;
+      voiceToUse = englishFallback;
+      langToUse = englishFallback?.lang ?? 'en-US';
+      textToSpeak = urduToRomanForEnglishTts(cleaned);
+      options?.onNotice?.(
+        'No Urdu TTS voice installed in this PC browser — using phonetic voice fallback. For native Urdu speech, open in Microsoft Edge or install Windows Urdu Language Pack.'
+      );
+    } else if (matched.matchType === 'regional-fallback' && matched.voice) {
+      options?.onNotice?.(
+        `Using regional voice (${matched.voice.name} · ${matched.voice.lang}).`
+      );
+    }
+
+    const chunks = splitSpeechChunks(textToSpeak, 160);
+    if (chunks.length === 0) {
+      options?.onEnd?.();
+      return;
+    }
+
+    const rate = Math.min(1.6, Math.max(0.65, options?.rate ?? 1.0));
+    options?.onStart?.();
+
+    const speakChunk = (index: number) => {
+      if (myRunId !== activeSpeechRunId) return;
+      if (index >= chunks.length) {
+        options?.onEnd?.();
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[index]);
+      utterance.lang = langToUse;
+      if (voiceToUse) utterance.voice = voiceToUse;
+      utterance.rate = rate;
+      utterance.onend = () => speakChunk(index + 1);
+      utterance.onerror = () => {
+        if (myRunId === activeSpeechRunId) options?.onEnd?.();
+      };
+      window.speechSynthesis.speak(utterance);
+    };
+
+    speakChunk(0);
+  };
+
+  // Chromium returns [] synchronously on initial load until voiceschanged fires
+  if (window.speechSynthesis.getVoices().length === 0) {
+    let triggered = false;
+    const onVoices = () => {
+      if (triggered) return;
+      triggered = true;
+      window.speechSynthesis.removeEventListener?.('voiceschanged', onVoices);
+      startQueue();
+    };
+    window.speechSynthesis.addEventListener?.('voiceschanged', onVoices);
+    window.setTimeout(onVoices, 220);
+  } else {
+    startQueue();
   }
 
-  utterance.rate = Math.min(1.6, Math.max(0.65, options?.rate ?? 1.0));
-  window.speechSynthesis.speak(utterance);
   return true;
 }
 
 export function stopSpeaking(): void {
+  activeSpeechRunId += 1;
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
