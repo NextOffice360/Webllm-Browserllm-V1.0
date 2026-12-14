@@ -73,6 +73,7 @@ import {
   type VaultInventory,
 } from '@/services/ai/modelVault';
 import {
+  assessModelForDevice,
   CHAT_MODELS,
   DOLPHIN_MODELS,
   isChatModelKey,
@@ -3239,18 +3240,30 @@ export default function ChatStudio({
             title="Built-In Edge Models (WebGPU / CPU)"
             description="Auto-cached Hugging Face / MLC presets"
           >
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup">
+          <div className="space-y-2">
+            <p className="text-caption-1-regular text-text-secondary">
+              Hardware profile: {capabilities?.webgpuAvailable ? `WebGPU · ${capabilities.gpuDescription}` : 'CPU/WebAssembly fallback'}
+              {capabilities?.deviceMemoryGB ? ` · ~${capabilities.deviceMemoryGB} GB reported RAM` : ''}
+              {` · ${capabilities?.cpuCores ?? '?'} CPU cores`}
+              {capabilities?.maxBufferMB ? ` · GPU buffer ~${capabilities.maxBufferMB} MB` : ''}.
+              Recommended: <strong className="text-text-primary">{capabilities ? CHAT_MODELS[capabilities.recommendedModel].label : '—'}</strong>.
+              Vision/multimodal tasks use an attached image (OCR/camera) or a local vision GGUF/server model — text models below do not inspect images directly.
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup">
             {(Object.keys(CHAT_MODELS) as ChatModelKey[]).map((key) => {
               const item = CHAT_MODELS[key];
               const selected = modelMode === key;
               const isCachedGpu = Boolean(vault?.cachedWebLLMKeys.includes(key));
               const isCachedCpu = Boolean(vault?.cachedOnnxKeys.includes(key));
+              const assessment = assessModelForDevice(item, capabilities);
+              const isRecommended = capabilities?.recommendedModel === key;
               return (
                 <button
                   key={key}
                   type="button"
                   disabled={isLoadingModel || isGenerating}
                   onClick={() => void handleSelectMode(key)}
+                  aria-describedby={`model-hw-${key}`}
                   className={cx(
                     'flex flex-col items-start rounded-2xl border p-3 text-left transition-colors disabled:opacity-50',
                     selected
@@ -3263,6 +3276,14 @@ export default function ChatStudio({
                       <span className="text-body-2-semibold text-text-primary">
                         {FRIENDLY_TAGS[key].shortName}
                       </span>
+                      <span className="rounded bg-background-primary-default px-1.5 py-0.5 text-caption-2-semibold capitalize text-text-secondary">
+                        {item.tier}
+                      </span>
+                      {isRecommended && (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-caption-2-semibold text-emerald-500">
+                          Recommended
+                        </span>
+                      )}
                       {(isCachedGpu || isCachedCpu) && (
                         <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-caption-2-semibold text-emerald-500">
                           Cached
@@ -3274,11 +3295,26 @@ export default function ChatStudio({
                     </span>
                   </div>
                   <span className="mt-0.5 text-caption-1-regular text-text-secondary">
-                    {item.label} ({item.params})
+                    {item.label} ({item.params}) · {item.contextTokens.toLocaleString()} ctx · ~{item.approximateMemoryMB} MB RAM · {item.license}
+                  </span>
+                  <span className="text-caption-2-regular text-text-tertiary">
+                    {item.capabilities.join(' · ')} · {item.sourceLabel}
+                  </span>
+                  <span
+                    id={`model-hw-${key}`}
+                    className={cx(
+                      'text-caption-2-medium',
+                      assessment.status === 'recommended' && 'text-emerald-500',
+                      assessment.status === 'not-recommended' && 'text-amber-500',
+                      (assessment.status === 'compatible' || assessment.status === 'tight') && 'text-text-secondary'
+                    )}
+                  >
+                    {assessment.label} — {assessment.estimatedPerformance}
                   </span>
                 </button>
               );
             })}
+            </div>
           </div>
           </AccordionItem>
 
@@ -3292,12 +3328,14 @@ export default function ChatStudio({
               const item = DOLPHIN_MODELS[key];
               const selected = modelMode === key;
               const isCached = vault ? findCachedDolphinInVault(vault, key) : cachedGgufUrls.includes(item.url);
+              const assessment = assessModelForDevice(item, capabilities);
               return (
                 <button
                   key={key}
                   type="button"
                   disabled={isLoadingModel || isGenerating}
                   onClick={() => void handleSelectMode(key)}
+                  aria-describedby={`model-hw-${key}`}
                   className={cx(
                     'flex flex-col items-start rounded-2xl border p-3 text-left transition-colors disabled:opacity-50',
                     selected
@@ -3308,6 +3346,9 @@ export default function ChatStudio({
                   <div className="flex w-full items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-body-2-semibold text-text-primary">{item.label}</span>
+                      <span className="rounded bg-background-primary-default px-1.5 py-0.5 text-caption-2-semibold capitalize text-text-secondary">
+                        {item.tier}
+                      </span>
                       {item.badge && (
                         <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-caption-2-semibold text-amber-500">
                           {item.badge}
@@ -3324,7 +3365,21 @@ export default function ChatStudio({
                     </span>
                   </div>
                   <span className="mt-0.5 text-caption-1-regular text-text-secondary">
-                    {item.quant} · {item.recommendedFor}
+                    {item.quant} · {item.recommendedFor} · {item.contextTokens.toLocaleString()} ctx · ~{item.approximateMemoryMB} MB RAM · {item.license}
+                  </span>
+                  <span className="text-caption-2-regular text-text-tertiary">
+                    {item.capabilities.join(' · ')} · {item.sourceLabel}
+                  </span>
+                  <span
+                    id={`model-hw-${key}`}
+                    className={cx(
+                      'text-caption-2-medium',
+                      assessment.status === 'recommended' && 'text-emerald-500',
+                      assessment.status === 'not-recommended' && 'text-amber-500',
+                      (assessment.status === 'compatible' || assessment.status === 'tight') && 'text-text-secondary'
+                    )}
+                  >
+                    {assessment.label} — {assessment.estimatedPerformance}
                   </span>
                 </button>
               );

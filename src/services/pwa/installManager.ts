@@ -7,6 +7,14 @@ interface BeforeInstallPromptEvent extends Event {
 
 export type PlatformKind = 'android' | 'ios' | 'desktop';
 
+/** Explicit install lifecycle — UI must not confuse a guide with installation. */
+export type PwaInstallState =
+  | 'installed'
+  | 'installable'
+  | 'guide-required'
+  | 'insecure-origin'
+  | 'unsupported';
+
 export interface PwaStatus {
   platform: PlatformKind;
   isMobile: boolean;
@@ -14,7 +22,10 @@ export interface PwaStatus {
   isStandalone: boolean;
   isSecureContext: boolean;
   canPromptInstall: boolean;
+  installState: PwaInstallState;
+  installStateLabel: string;
   swRegistered: boolean;
+  swUpdateWaiting: boolean;
   installOutcome: 'accepted' | 'dismissed' | null;
 }
 
@@ -24,6 +35,8 @@ interface WindowWithInstallCache extends Window {
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let swRegisteredFlag = false;
+let swUpdateWaitingFlag = false;
+let lifecycleInitialized = false;
 let outcomeState: 'accepted' | 'dismissed' | null = null;
 const listeners = new Set<() => void>();
 
@@ -73,7 +86,8 @@ export function isAppInstalledStandalone(): boolean {
  * `beforeinstallprompt` event so the UI can trigger native app installation.
  */
 export function initPwaLifecycle(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || lifecycleInitialized) return;
+  lifecycleInitialized = true;
 
   const w = window as WindowWithInstallCache;
   if (w.__localmindDeferredInstallPrompt && !deferredPrompt) {
@@ -84,6 +98,7 @@ export function initPwaLifecycle(): void {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e as BeforeInstallPromptEvent;
+    w.__localmindDeferredInstallPrompt = null;
     notify();
   });
 
@@ -97,16 +112,47 @@ export function initPwaLifecycle(): void {
   if ('serviceWorker' in navigator && window.isSecureContext) {
     navigator.serviceWorker
       .register('./sw.js', { scope: './' })
-      .then(async () => {
+      .then(async (registration) => {
         swRegisteredFlag = true;
+        swUpdateWaitingFlag = Boolean(registration.waiting);
         notify();
+        registration.addEventListener('updatefound', () => {
+          const installing = registration.installing;
+          installing?.addEventListener('statechange', () => {
+            swUpdateWaitingFlag = Boolean(registration.waiting);
+            notify();
+          });
+        });
         await navigator.serviceWorker.ready.catch(() => {});
         notify();
       })
       .catch(() => {
         swRegisteredFlag = false;
+        notify();
       });
   }
+}
+
+function deriveInstallState(status: Omit<PwaStatus, 'installState' | 'installStateLabel'>): {
+  installState: PwaInstallState;
+  installStateLabel: string;
+} {
+  if (status.isStandalone) {
+    return { installState: 'installed', installStateLabel: 'Installed App' };
+  }
+  if (!status.isSecureContext) {
+    return { installState: 'insecure-origin', installStateLabel: 'Needs HTTPS or localhost' };
+  }
+  if (status.canPromptInstall) {
+    return { installState: 'installable', installStateLabel: 'Installable — native prompt ready' };
+  }
+  if (status.platform === 'ios') {
+    return { installState: 'guide-required', installStateLabel: 'Safari guide required' };
+  }
+  return {
+    installState: 'unsupported',
+    installStateLabel: 'Open in Chrome/Edge over HTTPS to install',
+  };
 }
 
 export async function triggerNativePwaInstall(): Promise<'accepted' | 'dismissed' | 'unavailable'> {
@@ -116,20 +162,31 @@ export async function triggerNativePwaInstall(): Promise<'accepted' | 'dismissed
     w.__localmindDeferredInstallPrompt = null;
   }
   if (!deferredPrompt) return 'unavailable';
-  await deferredPrompt.prompt();
-  const choice = await deferredPrompt.userChoice;
+  const promptEvent = deferredPrompt;
+  // A deferred prompt is single-use in Chromium. Clear it before awaiting so
+  // a second click can never replay stale state.
+  deferredPrompt = null;
+  if (w) w.__localmindDeferredInstallPrompt = null;
+  notify();
+  await promptEvent.prompt();
+  const choice = await promptEvent.userChoice;
   outcomeState = choice.outcome;
-  if (choice.outcome === 'accepted') {
-    deferredPrompt = null;
-  }
   notify();
   return choice.outcome;
+}
+
+export async function applyWaitingServiceWorkerUpdate(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
+  const registration = await navigator.serviceWorker.getRegistration().catch(() => undefined);
+  if (!registration?.waiting) return false;
+  registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+  return true;
 }
 
 export function usePwaStatus(): PwaStatus {
   const read = (): PwaStatus => {
     const { platform, isMobile, viewportClass } = detectPlatform();
-    return {
+    const base: Omit<PwaStatus, 'installState' | 'installStateLabel'> = {
       platform,
       isMobile,
       viewportClass,
@@ -137,8 +194,10 @@ export function usePwaStatus(): PwaStatus {
       isSecureContext: typeof window !== 'undefined' ? window.isSecureContext : true,
       canPromptInstall: deferredPrompt !== null,
       swRegistered: swRegisteredFlag,
+      swUpdateWaiting: swUpdateWaitingFlag,
       installOutcome: outcomeState,
     };
+    return { ...base, ...deriveInstallState(base) };
   };
 
   const [status, setStatus] = useState<PwaStatus>(read);

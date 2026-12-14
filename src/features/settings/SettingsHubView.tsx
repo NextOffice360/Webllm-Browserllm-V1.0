@@ -53,7 +53,11 @@ import {
   type VoiceLanguageCode,
 } from '@/services/media/voice';
 import { buildEmbedIframeSnippet } from '@/services/plugin/erpBridge';
-import { triggerNativePwaInstall, usePwaStatus } from '@/services/pwa/installManager';
+import {
+  applyWaitingServiceWorkerUpdate,
+  triggerNativePwaInstall,
+  usePwaStatus,
+} from '@/services/pwa/installManager';
 import { AlertBanner } from '@/shared/ui/AlertBanner';
 import { Chip } from '@/shared/ui/boardui/chip';
 import { Meter } from '@/shared/ui/boardui/meter';
@@ -180,13 +184,24 @@ export default function SettingsHubView({
     const res = await triggerNativePwaInstall();
     if (res === 'accepted') {
       toast.success('App installed!', { description: 'LocalMind AI added to your device.' });
-    } else if (res === 'unavailable') {
-      toast.info('Use browser menu to install', {
-        description:
-          pwa.platform === 'ios'
-            ? 'In Safari tap Share -> Add to Home Screen.'
-            : 'Open Chrome menu (⋮) -> Install app / Add to Home screen.',
+    } else if (res === 'dismissed') {
+      toast.info('Install postponed', {
+        description: 'The browser prompt was dismissed. Install again when Chrome/Edge offers it.',
       });
+    } else if (res === 'unavailable') {
+      toast.info(
+        pwa.installState === 'guide-required'
+          ? 'Use Safari Add to Home Screen'
+          : 'Native prompt unavailable here',
+        {
+          description:
+            pwa.installState === 'insecure-origin'
+              ? 'Deploy/open over HTTPS or localhost, then install from Chrome/Edge.'
+              : pwa.platform === 'ios'
+                ? 'In Safari tap Share -> Add to Home Screen.'
+                : 'Open Chrome/Edge over HTTPS, interact with the app, then use Install App/Add to Home screen.',
+        }
+      );
     }
   };
 
@@ -252,11 +267,15 @@ export default function SettingsHubView({
               </div>
               <Chip
                 variant="caption"
-                color={pwa.isStandalone ? 'lime' : pwa.canPromptInstall ? 'blue' : 'soft'}
+                color={
+                  pwa.installState === 'installed' || pwa.installState === 'installable'
+                    ? 'lime'
+                    : pwa.installState === 'insecure-origin'
+                      ? 'rose'
+                      : 'blue'
+                }
               >
-                {pwa.isStandalone
-                  ? 'Installed App'
-                  : pwa.platform.toUpperCase()}
+                {pwa.installStateLabel}
               </Chip>
             </div>
 
@@ -270,6 +289,10 @@ export default function SettingsHubView({
                 <strong className={pwa.swRegistered ? 'text-emerald-500' : 'text-amber-500'}>
                   {pwa.swRegistered ? 'Active (./sw.js)' : pwa.isSecureContext ? 'Registering...' : 'Needs HTTPS or localhost'}
                 </strong>
+              </div>
+              <div>
+                Install state: <strong className="text-text-primary">{pwa.installState}</strong>
+                {pwa.swUpdateWaiting ? ' · update waiting to activate' : ''}
               </div>
               {!pwa.isSecureContext && (
                 <p className="text-amber-500">
@@ -290,11 +313,32 @@ export default function SettingsHubView({
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2.5 text-body-2-semibold text-text-white shadow-nav-selected hover:brightness-[1.06]"
               >
                 <Download className="size-4" />
-                {pwa.canPromptInstall
+                {pwa.installState === 'installable'
                   ? 'Install LocalMind App Now'
-                  : pwa.platform === 'ios'
-                    ? 'How to Install on iPhone / iPad'
-                    : 'Install App / Add to Home Screen'}
+                  : pwa.installState === 'insecure-origin'
+                    ? 'Install requires HTTPS or localhost'
+                    : pwa.installState === 'guide-required'
+                      ? 'Show iPhone / iPad install steps'
+                      : 'Try native install / show browser steps'}
+              </button>
+            )}
+            {pwa.isStandalone && (
+              <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-caption-1-medium text-emerald-600">
+                LocalMind is running as an installed app. Offline shell and updates are handled by the service worker.
+              </p>
+            )}
+            {pwa.swUpdateWaiting && (
+              <button
+                type="button"
+                onClick={() => {
+                  void applyWaitingServiceWorkerUpdate().then((applied) => {
+                    if (applied) window.location.reload();
+                  });
+                }}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/12 px-4 py-2.5 text-body-2-semibold text-amber-600 hover:bg-amber-500/20"
+              >
+                <RefreshCw className="size-4" />
+                Apply waiting app update
               </button>
             )}
 

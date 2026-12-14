@@ -65,7 +65,11 @@ import {
   subscribeHostErpMessages,
   type PluginSection,
 } from '@/services/plugin/erpBridge';
-import { triggerNativePwaInstall, usePwaStatus } from '@/services/pwa/installManager';
+import {
+  applyWaitingServiceWorkerUpdate,
+  triggerNativePwaInstall,
+  usePwaStatus,
+} from '@/services/pwa/installManager';
 import { useSwipe } from '@/shared/hooks/useSwipe';
 import { DirectionProvider } from '@/shared/ui/boardui/direction';
 import { toast, Toaster } from '@/shared/ui/boardui/toast';
@@ -364,9 +368,17 @@ function WorkspaceContent() {
   };
 
   const handleInstallApp = async () => {
+    // Native installation first. The contextual guide opens only when the
+    // browser has not provided a prompt (iOS, insecure origin, cooldown,
+    // already-dismissed prompt, or unsupported browser) — never as a
+    // substitute while a real prompt is available.
     const outcome = await triggerNativePwaInstall();
     if (outcome === 'accepted') {
       toast.success('LocalMind installed as App!');
+    } else if (outcome === 'dismissed') {
+      toast.info('Install postponed', {
+        description: 'You can install later from the same button when Chrome/Edge offers it again.',
+      });
     } else if (outcome === 'unavailable') {
       setInstallHelpOpen(true);
     }
@@ -753,15 +765,29 @@ function WorkspaceContent() {
             />
             <ModalBody className="space-y-3 text-body-2-regular text-text-secondary">
               <div className="flex flex-wrap gap-1.5">
+                <Chip
+                  variant="caption"
+                  color={
+                    pwa.installState === 'installed' || pwa.installState === 'installable'
+                      ? 'lime'
+                      : pwa.installState === 'insecure-origin'
+                        ? 'rose'
+                        : 'blue'
+                  }
+                >
+                  {pwa.installStateLabel}
+                </Chip>
                 <Chip variant="caption" color={pwa.isSecureContext ? 'lime' : 'rose'}>
                   {pwa.isSecureContext ? 'Secure Origin (HTTPS/Localhost)' : 'Insecure HTTP Origin'}
                 </Chip>
                 <Chip variant="caption" color={pwa.swRegistered ? 'lime' : 'yellow'}>
                   {pwa.swRegistered ? 'Service Worker Ready' : 'Waiting for SW'}
                 </Chip>
-                <Chip variant="caption" color={pwa.canPromptInstall ? 'lime' : 'blue'}>
-                  {pwa.canPromptInstall ? 'One-Tap Prompt Ready' : 'Manual Browser Menu'}
-                </Chip>
+                {pwa.swUpdateWaiting && (
+                  <Chip variant="caption" color="yellow">
+                    App update waiting
+                  </Chip>
+                )}
               </div>
 
               {!pwa.isSecureContext ? (
@@ -792,17 +818,43 @@ function WorkspaceContent() {
               <button
                 type="button"
                 onClick={close}
+                aria-label="Close installation guide"
                 className="rounded-xl border border-border-button-default bg-background-secondary-default px-4 py-2 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
               >
-                Close
+                Close guide
               </button>
+              {pwa.swUpdateWaiting && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void applyWaitingServiceWorkerUpdate().then((applied) => {
+                      if (applied) window.location.reload();
+                    });
+                  }}
+                  className="rounded-xl border border-amber-500/40 bg-amber-500/12 px-4 py-2 text-caption-1-semibold text-amber-600 hover:bg-amber-500/20"
+                >
+                  Apply waiting update
+                </button>
+              )}
+              {pwa.installState === 'installable' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    void handleInstallApp();
+                  }}
+                  className="rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2 text-caption-1-semibold text-text-white shadow-nav-selected"
+                >
+                  Install now
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   close();
                   setSection('settings');
                 }}
-                className="rounded-xl bg-gradient-to-b from-accent-500 to-accent-600 px-4 py-2 text-caption-1-semibold text-text-white shadow-nav-selected"
+                className="rounded-xl border border-border-button-default bg-background-secondary-default px-4 py-2 text-caption-1-semibold text-text-primary hover:bg-background-secondary-hover"
               >
                 Open PWA &amp; Deploy Settings
               </button>
@@ -950,7 +1002,13 @@ function WorkspaceContent() {
                 className="inline-flex items-center gap-1.5 rounded-xl border border-accent-500/40 bg-accent-500/12 px-2.5 py-1.5 text-caption-1-semibold text-accent-500 hover:bg-accent-500/20"
               >
                 <RiSmartphoneLine className="size-3.5" />
-                <span>{pwa.canPromptInstall ? 'Install App' : 'PWA Setup'}</span>
+                <span>
+                  {pwa.installState === 'installable'
+                    ? 'Install App'
+                    : pwa.installState === 'insecure-origin'
+                      ? 'PWA Needs HTTPS'
+                      : 'PWA Setup'}
+                </span>
               </button>
             )}
             <Chip variant="caption" color={engineBadge.ready ? 'lime' : 'soft'}>

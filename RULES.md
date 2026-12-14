@@ -13,3 +13,4 @@
    - Create a clean Git checkpoint commit.
    - Never fabricate test results or claim unrun browser checks.
 8. **Mandatory Raw Chat & Verbose Debug Logging:** Append EVERY raw user prompt, bug report, root-cause diagnosis, modified file list, and verified command/test output into [`docs/RAW_CHAT_AND_DEV_LOG.md`](file:///h:/CODING-ROJECTS-OCT-2026/WebLLM-BrpwserLLM/docs/RAW_CHAT_AND_DEV_LOG.md) before closing any task. Also maintain parity across `RULES.md`, `CLAUDE.md`, and `AGENTS.md`.
+9. **Feature Preservation Is Mandatory:** Treat the existing application as an evolving product, not a blank-slate redesign. Audit before modifying, preserve working functionality, fix regressions, and verify every user-facing interaction after implementation. Never remove, disable, replace, or silently discard existing features; no placeholder/decorative/non-functional controls.

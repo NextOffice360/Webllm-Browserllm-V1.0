@@ -22,3 +22,4 @@
 - Preserve `base: './'` in `vite.config.ts` so relative builds work inside `/ai/` subdirectories on Apache/PHP or static CDNs.
 - Keep `tsconfig.app.json` strict flags clean (`noUnusedLocals: true`, `noUnusedParameters: true`).
 - **Mandatory Logging Rule:** Log EVERY raw user input / bug report plus verbose engineering fixes, decisions, and verified test/benchmark results in `docs/RAW_CHAT_AND_DEV_LOG.md` before finishing a task.
+- **Feature Preservation (Mandatory):** Treat the existing application as an evolving product, not a blank-slate redesign. Audit before modifying, preserve working functionality, fix regressions, and verify every user-facing interaction after implementation. Never remove, disable, replace, or silently discard existing features; no placeholder/decorative/non-functional controls.

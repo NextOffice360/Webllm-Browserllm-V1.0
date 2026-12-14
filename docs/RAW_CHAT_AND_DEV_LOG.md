@@ -345,3 +345,54 @@ This file preserves the chronological prompt history, root-cause diagnostics, be
 
 ### User action
 For Ollama/LM Studio on PC: Settings → Model Context Window = **8192 or 16384**. The app now also auto-trims, so normal chats will no longer hit the 2048 wall even at the default.
+
+---
+
+## [2026-12-14 §§10–13 Regression Audit, Intelligent Model Registry, Proper PWA Installation & Settings Preservation]
+
+### Verbatim User Input (condensed headings + mandatory rule)
+> 10. Critical Functional Regressions & Feature Preservation — audit chat input/menus/dropdowns/tabs/buttons/bottom-toolbar, model selection/download/load/switch/unload, model selector/configuration controls, and PWA installation button. Do not remove/disable/replace/silently discard existing features.
+>
+> 11. Intelligent Model Catalog & Hardware Detection — verified models for low-end/CPU, GPU/VRAM, chat/reasoning/coding/math/research/vision/multimodal and uncensored/open-weight where appropriate; detect RAM/GPU/VRAM/WebGPU; recommend compatible models/quants; Fast/Balanced/High-Quality tiers; prevent resource-exhausting downloads; manual override; show capabilities/size/context/license/source; extensible registry.
+>
+> 12. Proper PWA Installation — native prompt first via beforeinstallprompt; iOS/unsupported contextual guide only as fallback; distinguish installed/installable/unsupported; verify install/launch/offline/updates.
+>
+> 13. Professional Feature & Settings Management — preserve features, keep essential actions accessible, advanced config in settings/progressive disclosure, consistent responsive/accessible behaviour, no placeholder/decorative controls.
+>
+> Add rule: "Feature preservation is mandatory. Treat the existing application as an evolving product, not a blank-slate redesign. Audit before modifying, preserve working functionality, fix regressions, and verify every user-facing interaction after implementation."
+
+### Governance
+- Added **Feature Preservation (Non-Negotiable)** §5 to `AGENTS.md`, rule 9 to `RULES.md`, and matching bullet to `CLAUDE.md`.
+- No existing feature/mode removed: built-in WebLLM/WASM, Dolphin GGUF resumable downloads, local .gguf/Wllama, vault folder, live Ollama/LM Studio server, voice/TTS languages, @ sources, command palette, telemetry/SysMon, themes, ERP plugin, deploy panels all retained.
+
+### Live Browser Audit (dev server http://127.0.0.1:5173/, demo sign-in)
+- WORKING before fixes: sidebar tabs switch (Chat/Search/Docs/Settings), header model sheet opens, model switching updates header/composer/engine chip, chat-actions dropdown opens with working items, outside-pointer dismissal closes it (capture handler `useDismissOnOutsidePress`), Docs tab renders, mobile 390px menu button + bottom tabs + composer present, drawer opens/closes via its close button.
+- DEFECTS confirmed: (a) PWA button showed generic "PWA Setup" guide whenever no prompt was captured, with no explicit install state and no retry action inside the guide; (b) install modal had two identical accessible "Close" buttons (header + footer) making automation/screen-readers ambiguous; (c) catalog metadata absent (no tier/license/context/source/hardware guidance); (d) recommendation logic ignored RAM≥8GB+WebGPU high-quality path.
+- Note: Playwright flagged React Aria's invisible Dismiss button as covered; coordinate outside-click verification proved real dismissal works (dialog count 1 → 0), so the shared dropdown primitive was intentionally NOT destabilised.
+
+### Implemented Fixes
+1. **Intelligent verified registry (`src/services/ai/models.ts`):**
+   - Added `tier` (fast/balanced/high-quality), `capabilities`, `contextTokens`, `approximateMemoryMB`, `minimumRamGB`, `preferredRamGB`, WebGPU preference, `license`, `sourceLabel`, `sourceUrl` (built-ins) and `verifiedRuntime` to every existing `CHAT_MODELS` + `DOLPHIN_MODELS` entry; added unified `MODEL_CATALOG`.
+   - Added `assessModelForDevice()` — conservative RAM/WebGPU/GPU-buffer/core-aware assessment (`recommended/compatible/tight/not-recommended` + performance estimate). Unknown RAM never fabricates VRAM.
+   - `detectDeviceCapabilities()` recommendation upgraded: low RAM/no WebGPU → 135M Fast; ≥8GB + WebGPU + ≥256MB buffer → Qwen2.5-0.5B High-Quality; otherwise 360M Balanced. Manual selection always remains available.
+   - Honest capability boundary: only models with verified WebLLM ONNX/MLC IDs, Transformers.js ONNX repos, or existing bartowski GGUF URLs were registered. No invented model IDs. Vision/multimodal is handled via attached-image OCR/camera and local vision GGUF/server models; UI copy states text models do not inspect images directly.
+2. **Model sheet UI (`src/features/chat/ChatStudio.tsx`):**
+   - Both existing sheets (composer "Choose AI Model" sections were left intact; Studio Controls accordion upgraded) now show tier + Recommended badge, context/RAM/license, capabilities/source, and per-model hardware assessment ("Recommended for this device", "CPU fallback only", etc.) with `aria-describedby`.
+   - Header hardware profile line shows WebGPU/GPU description, reported RAM, cores, GPU buffer, and the recommended model.
+3. **Proper PWA installation (`src/services/pwa/installManager.ts`, `src/app/AppShell.tsx`, `src/features/settings/SettingsHubView.tsx`, `index.html`, `public/sw.js`, `public/manifest.webmanifest`):**
+   - New explicit `PwaInstallState`: `installed | installable | guide-required | insecure-origin | unsupported` + human label, derived in one place (`deriveInstallState`).
+   - `initPwaLifecycle()` is idempotent, adopts the early `window.__localmindDeferredInstallPrompt` captured in `index.html`, listens for `beforeinstallprompt`/`appinstalled`, registers `./sw.js`, and tracks waiting updates (`updatefound`).
+   - `triggerNativePwaInstall()` consumes the single-use deferred prompt exactly once (clears before awaiting `userChoice`); callers: accepted → success toast, dismissed → explanatory toast, unavailable → contextual guide ONLY (iOS Safari steps / insecure-origin HTTPS guidance / Chrome-Edge troubleshooting).
+   - Header button label reflects state (Install App / PWA Setup / PWA Needs HTTPS); Settings panel shows install state + platform/SW status + native action; install guide has unique "Close guide", conditional "Install now" (when a prompt becomes available), "Apply waiting update", and Settings shortcut.
+   - Offline/update: existing `sw.js` (localmind-pwa-shell-v5) network-first navigation with cached-shell fallback + cache-first hashed assets retained; waiting-worker activation via `applyWaitingServiceWorkerUpdate()` + reload.
+   - Manifest verified: standalone display, relative scope/start_url, 192/512 (+maskable) icons, shortcuts; secure localhost + active SW confirmed live.
+4. **Settings organization (preserved, no deletions):** existing segmented tabs (General & Voice / AI Engine & Speed / ERP Plugin Mode / Deploy & Hardware) retained; PWA panel upgraded in place; advanced owner/accessibility controls remain progressively disclosed in their existing accordion.
+
+### Verification (actual observed output)
+- `pnpm test`: **10/10 pass**.
+- `pnpm run build`: exit 0 (4214 modules, ~5.5s), `dist/` + both `deploy/` packages regenerated.
+- Browser E2E (in-app browser, demo login): model sheet shows tiers/licenses/hardware assessments; switching 135M→360M updates header/composer; chat-actions menu opens and outside-click closes; tabs switch; 390×844 mobile menu/bottom-tabs/composer present, drawer opens and closes; PWA Setup opens guide with state chip + "Close guide"; Settings shows `Install state: unsupported` + "Try native install / show browser steps" in the in-app browser (which exposes no install prompt — expected; Chrome/Edge over HTTPS will show `installable` and fire the native prompt).
+
+### Remaining honest limitations
+- Larger/vision models beyond the verified browser catalog run via the preserved local `.gguf` (Wllama) or Ollama/LM Studio server paths — they are not claimed as one-click browser downloads until a verified runtime ID exists.
+- Native install prompt cannot be demonstrated inside the ZCode in-app browser (no `beforeinstallprompt`); verified instead via the state machine, prompt-consumption code path, SW-active + secure-origin checks, and documented Chrome/Edge behaviour.

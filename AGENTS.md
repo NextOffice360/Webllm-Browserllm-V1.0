@@ -24,3 +24,10 @@ After any code change, run and report actual observed output of:
 1. `pnpm test` (`node --experimental-strip-types --test tests/core.test.ts`)
 2. `pnpm run build` (`tsc -b && vite build && node scripts/package-deploy.mjs`)
 3. Never claim unverified UI renders, test outputs, or performance numbers.
+
+## 5. Feature Preservation (Non-Negotiable)
+- Feature preservation is mandatory. Treat the existing application as an evolving product, not a blank-slate redesign.
+- Audit before modifying: inventory every user-facing control and its handler/state path before changing behaviour.
+- Do NOT remove, disable, replace, or silently discard existing features. Preserve working functionality; fix broken implementations in place and extend capabilities without regressions.
+- Every existing and newly implemented feature must have a working interaction, validated state management, appropriate error handling, and verified end-to-end behaviour. No placeholder buttons, decorative controls, fake progress, or visually implemented but non-functional features.
+- After implementation, exercise each affected interaction (inputs, menus, dropdowns, tabs, buttons, model load/switch/unload, PWA install) and report actual observed results.
