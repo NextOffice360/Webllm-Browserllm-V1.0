@@ -27,6 +27,60 @@ export interface LocalChatStreamStats {
 
 export const ACTIVATE_LOCAL_SERVER_EVENT = 'localmind:activate-local-server';
 
+/**
+ * Turns a raw HTTP error body into an actionable message for the user.
+ * Cloudflare/ngrok tunnel 5xx payloads (502/503/504) mean the origin server
+ * behind the tunnel (Ollama/LM Studio on the PC) is down, overloaded, or the
+ * tunnel URL is stale — NOT a bug in this app. 401/403 = API key/origin
+ * blocked; 404 = wrong base URL path; 429 = rate limited.
+ */
+export function describeLocalServerHttpError(
+  status: number,
+  rawBody: string,
+  baseUrl: string
+): string {
+  const host = (() => {
+    try {
+      return new URL(baseUrl).host;
+    } catch {
+      return baseUrl;
+    }
+  })();
+  const body = rawBody.trim();
+  const shortBody = body.length > 300 ? `${body.slice(0, 300)}…` : body;
+
+  let title = '';
+  let detail = '';
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    const errObj = parsed?.error as Record<string, unknown> | undefined;
+    title = typeof parsed?.title === 'string' ? parsed.title : '';
+    detail =
+      (typeof parsed?.detail === 'string' ? parsed.detail : '') ||
+      (typeof errObj?.message === 'string' ? errObj.message : '') ||
+      (typeof parsed?.message === 'string' ? parsed.message : '');
+  } catch {
+    // Non-JSON error body (plain text / HTML) — fall through to generic cases.
+  }
+
+  const platformContext = title ? ` (${title})` : '';
+  if (status === 401 || status === 403) {
+    return `Server rejected the request (HTTP ${status})${platformContext}. Check the API key in Settings → AI Engine & Speed, and make sure this origin is allowed (Ollama: OLLAMA_ORIGINS="*").${detail ? ` Server said: ${detail.slice(0, 160)}` : ''}`;
+  }
+  if (status === 404) {
+    return `Server not found at ${host} (HTTP 404). Check the Base URL in Settings → AI Engine & Speed — e.g. Ollama http://127.0.0.1:11434, LM Studio http://127.0.0.1:1234/v1.${detail ? ` Server said: ${detail.slice(0, 160)}` : ''}`;
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    const isTunnelHost =
+      host.includes('trycloudflare.com') || host.includes('ngrok') || host.includes('loca.lt');
+    return `The AI server behind ${host} is unreachable right now (HTTP ${status})${platformContext}. This is a gateway error — usually the tunnel is down or the origin is overloaded. Steps: 1) Make sure Ollama/LM Studio is running on the PC. 2) Restart the tunnel and paste the NEW URL if you use Cloudflare/ngrok. 3) Wait ~60s and retry. For same-PC use, prefer http://127.0.0.1:11434 (Ollama) or http://127.0.0.1:1234/v1 (LM Studio).${detail ? ` Server said: ${detail.slice(0, 160)}` : ''}${isTunnelHost ? '' : ''}`;
+  }
+  if (status === 429) {
+    return `Rate limited by ${host} (HTTP 429). Wait a minute and retry, or switch to a local model.`;
+  }
+  return `API HTTP ${status}${platformContext} from ${host}${detail ? `: ${detail.slice(0, 200)}` : ''}${!detail && shortBody ? `: ${shortBody}` : ''}`;
+}
+
 export function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
 }
@@ -89,12 +143,23 @@ export async function testLocalServerConnection(
       }
     }
 
+    // Transient gateway 5xx (Cloudflare tunnel origin warming up / overloaded):
+    // wait briefly and retry once instead of failing the probe immediately.
+    if (!attempt.res.ok && (attempt.res.status === 502 || attempt.res.status === 503 || attempt.res.status === 504)) {
+      await new Promise((resolve) => window.setTimeout(resolve, 3500));
+      const retry = await probeOnce(attempt.kind).catch(() => null);
+      if (retry) {
+        attempt = retry;
+      }
+    }
+
     if (!attempt.res.ok) {
+      const errBody = await attempt.res.text().catch(() => '');
       return {
         ok: false,
         models: [],
         latencyMs: attempt.latencyMs,
-        message: `Server responded with HTTP ${attempt.res.status} (${attempt.res.statusText}).`,
+        message: describeLocalServerHttpError(attempt.res.status, errBody, base),
       };
     }
 
@@ -233,7 +298,8 @@ export async function streamLocalServerChat({
   });
 
   if (!res.ok) {
-    throw new Error(`API HTTP ${res.status}: ${await res.text()}`);
+    const errBody = await res.text().catch(() => '');
+    throw new Error(describeLocalServerHttpError(res.status, errBody, settings.baseUrl));
   }
 
   const contentType = (res.headers.get('content-type') || '').toLowerCase();

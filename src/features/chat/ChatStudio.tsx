@@ -2371,7 +2371,7 @@ export default function ChatStudio({
                         showTimer={true}
                       />
                       {executionSteps.length > 0 && (
-                        <ExecutionTimeline title="Execution Trace" steps={executionSteps} />
+                        <ExecutionTimeline title="Execution Trace" steps={executionSteps} defaultExpanded />
                       )}
                     </div>
                   )}
@@ -2726,7 +2726,10 @@ export default function ChatStudio({
                     setShowSourcePicker(false);
                     return;
                   }
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  // Enter sends, Shift+Enter inserts newline. Guard IME
+                  // composition (Urdu/English mobile keyboards fire Enter
+                  // mid-composition) so composing text is never submitted.
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void handleSend();
                   }
