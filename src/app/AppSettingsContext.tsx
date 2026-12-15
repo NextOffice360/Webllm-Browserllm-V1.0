@@ -134,6 +134,7 @@ export interface AppSettings {
   accentTheme: AccentThemeKey;
   showResourceMonitor: boolean;
   oneHandedRight: boolean;
+  menuSideNormalizedV1?: boolean;
   /** When true, plain Enter inserts a newline and Ctrl/Cmd+Enter sends. */
   ctrlEnterToSend: boolean;
   customSystemPrompt: string;
@@ -161,7 +162,8 @@ function getDefaultSettings(): AppSettings {
     fontScale: 'standard',
     accentTheme: 'blue',
     showResourceMonitor: true,
-    oneHandedRight: true,
+    oneHandedRight: false,
+    menuSideNormalizedV1: true,
     ctrlEnterToSend: false,
     customSystemPrompt: '',
     localServer: {
@@ -182,9 +184,12 @@ function loadSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const normalizedMenuSide = parsed.menuSideNormalizedV1 ? Boolean(parsed.oneHandedRight) : false;
     return {
       ...defaults,
       ...parsed,
+      oneHandedRight: normalizedMenuSide,
+      menuSideNormalizedV1: true,
       localServer: {
         ...defaults.localServer,
         ...(parsed.localServer ?? {}),

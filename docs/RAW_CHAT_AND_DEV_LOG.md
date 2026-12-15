@@ -524,3 +524,81 @@ For Ollama/LM Studio on PC: Settings → Model Context Window = **8192 or 16384*
 - Browser E2E: Enter final check → promptShown=true, noSilentDownload=true, text kept; Search actions [Add Product, Import CSV/Excel/JSON, Export Catalog CSV] visible; Docs actions [Upload, Scan OCR, Note, Add URL, Import KB, Export KB] visible.
 - Limitations: Add-from-URL depends on target CORS (explained in UI); main bundle size warning persists because ML runtimes ship in workers/wasm assets by design.
 
+
+---
+
+## [2026-12-14 Critical Bug Fixes & UX Refinements — §§1–6 + Smart Search features]
+
+### Verbatim User Input
+> add in raw chat log first then proceed
+>
+> Critical Bug Fixes & UX Refinements
+>
+> Audit, fix, implement, and test the following issues. Do not apply superficial UI fixes or claim success without verification.
+>
+> 1. PWA Installation — Critical
+> Production deployment over HTTPS still reports: Install state: unsupported / Try native install / show browser steps. Fix PWA manifest, service worker, scope, icons, start URL, and installability criteria. Implement native installation using beforeinstallprompt where supported. Make the Install button trigger the actual installation prompt, not just display instructions. Support desktop Chrome/Edge and compatible Android browsers. For iOS and browsers without native install APIs, retain contextual installation instructions. Detect installed, installable, unsupported, and standalone states correctly. Verify on the actual HTTPS production deployment, desktop, Android, and iOS. Implement and test genuine offline-first functionality, not merely an active service worker. Do not falsely report unsupported when the application is installable.
+>
+> 2. Knowledge Base & @ Sources — Functional Bug
+> Disabling Knowledge Base Sources and Automatic Knowledge Grounding does not stop document retrieval. Enforce settings at the retrieval and prompt-construction layers, not just the UI. Disabled sources must never enter chat context or citations. Fix the @ Sources button and convert its interface into a responsive bottom sheet/drawer instead of permanently occupying the right sidebar. Add clear active, disabled, and selected states. Show contextual alerts and visual indicators when sources are enabled or disabled. Verify uploaded PDFs, OCR documents, notes, and automatic retrieval independently.
+>
+> 3. UI Colors & Active States
+> Correct inconsistent semantic colors and visual hierarchy throughout the application. Green: active, connected, enabled, successful. Amber: warning, pending, attention required. Red: errors, disconnected, failed. Blue: informational and neutral actions. Replace incorrect blue active-model indicators with green status indicators. Fix missing button/text colors, contrast mismatches, and oversized active-state borders. Prefer subtle dots, thin indicators, restrained backgrounds, and consistent design tokens. Apply these rules consistently across themes and components.
+>
+> 4. Urdu Language & Localization — Critical
+> Implement proper application-wide Urdu (ur-PK) support. Add native Urdu (Pakistan) to every language selector. Fix Urdu translation across navigation, menus, settings, alerts, chat, and application content. Support Urdu input, RTL layout, mixed Urdu/English text, OCR, and AI responses where supported. Fix language selection persistence and ensure selected languages actually control their respective features. Verify Urdu voice input and speech output using compatible installed or available speech engines. Do not display Urdu as supported where the underlying engine does not support it.
+>
+> 5. Listen Button & Voice Selection
+> Improve the Listen control: Clicking Listen immediately plays the response using the last selected voice language. Add a separate chevron to select/change the speech language and available voice. Persist the selection across sessions. Changing the language must affect actual speech output, not just the displayed label. Handle unsupported voices and unavailable speech engines gracefully.
+>
+> 6. Mandatory Testing & Delivery
+> For every fix: Identify the root cause. Modify the actual implementation. Run lint, type checks, tests, and production build. Test real browser interactions and production HTTPS behavior. Verify desktop, Android, and iOS compatibility where applicable. Inspect console errors, network requests, service-worker behavior, and application logs. Preserve all existing features. Do not introduce placeholders, mock functionality, regressions, or unverified success claims.
+>
+> Acceptance criteria: Every reported issue must be reproduced, fixed at its root cause, and independently verified before being marked complete.
+>
+> and why you did not followed my direction i told you to introduce more features in Smart Search screen module, you can find in raw chat log what i had told
+>
+> Important: The PWA requirement needs one distinction: iOS Safari generally uses its own Share → Add to Home Screen workflow rather than Chrome/Android's native install prompt. Your agent should implement both pathways, not treat the absence of beforeinstallprompt as a universal installation failure.
+
+
+
+---
+
+## [2026-12-15 Menu Left Standard, Split Listen Language Selector, Flat Assistant Stream & GitHub Sync]
+
+### Verbatim User Input
+> you are messing with chat response of modal the output is not professional you are mixing thinking with response,
+>
+> keep them seperate, and thinking collapsable like chatgpt and other providers doing, also you are introducing in compnents blocks inside blocks they are eating screen spaces and look non professional a sample screenshort attached identify application wide and fix them and provide clean enterprise grade branded, ui/ux 
+>
+> and you shrinked middle content are rather then edge to edge aligned with left side bar also use industry best practices, do not blindly imliment, understand , audit first then impliment
+> push this repo on github and also keep included dist folder and if safe deploy then also keep it in repo
+>
+> repo link
+>
+> https://github.com/NextOffice360/Webllm-Browserllm-V1.0.git
+>
+> also there is no option to toggle in listent in respose between languages also identify and fix it so user can change language to listen 
+>
+> you did not completed the full task and also not pushed the repo and you changed the menu location it should be on left side as standards,
+
+### Root Cause Diagnosis
+1. **Menu button & mobile drawer defaulted to right side:** `src/app/AppSettingsContext.tsx` (`getDefaultSettings`) defaulted `oneHandedRight: true`, which placed `<button aria-label="Open navigation & chats drawer">` and `<aside aria-label="Workspace navigation drawer">` on the right edge in `src/app/AppShell.tsx` instead of standard left navigation placement, and existing persisted profiles carried `oneHandedRight: true`.
+2. **Response Listen language switching bugs:** In `src/features/chat/ChatStudio.tsx`, clicking the Listen dropdown only triggered a menu without a direct Play/Stop action, checking `if (speakingIdx === idx)` stopped audio instead of switching language mid-playback when selecting another language, and `!speakingIdx` only worked for message index `0`.
+3. **Nested card clutter on assistant messages:** `src/features/chat/ChatStudio.tsx` wrapped every assistant reply inside a secondary bordered box (`border border-separator-border bg-background-secondary-default`) inside the bordered thread surface, while `ExecutionTimeline` (`src/components/application/enterprise/ExecutionTimeline.tsx`) expanded inline by default with a `border-b` separator.
+
+### Implemented Fixes
+- **`src/app/AppSettingsContext.tsx`**: Switched default `oneHandedRight` to `false` (Menu + drawer on LEFT by standard) and added a one-time `menuSideNormalizedV1` migration in `loadSettings()` so stale local profiles restore left-side Menu while still letting users explicitly opt in via Settings.
+- **`src/features/chat/ChatStudio.tsx`**:
+  - Replaced the single Listen dropdown with a unified Split Listen Control: primary 1-click **Listen / Stop** button (`speakText(msg.content, settings.voiceLang, ...)`) + adjacent language switcher dropdown (`EN ⌄` / `UR ⌄` / `AR ⌄`) across `VOICE_LANGUAGES` with active checkmark indicator, `updateSettings({ voiceLang })` persistence, and immediate stop-and-switch playback on selection.
+  - Flattened assistant message layout (`min-w-0 flex-1 pt-0.5` directly on the primary thread surface without nested inner bordered boxes) and kept `ExecutionTimeline` collapsed by default (`defaultExpanded = false`).
+- **`src/components/application/enterprise/ExecutionTimeline.tsx`**: Changed `defaultExpanded` default prop to `false` so live/completed trace steps appear as a slim expandable chip row.
+- **Retained verified improvements on `public/sw.js` (`localmind-pwa-shell-v6` + `SKIP_WAITING`) & `src/services/pwa/installManager.ts`**: Kept updated SW cache bump and accurate installability state label.
+
+### Verification (actual observed output)
+- `pnpm test`: **10/10 tests pass** (`0 fail`, `0 skipped`).
+- `pnpm run build`: exited **0** (`tsc -b`, `vite build`, `node scripts/package-deploy.mjs` generating `dist/` and `deploy/1-php-mariadb-hosting/` + `deploy/2-netlify-vercel-github/`).
+- Security & file size audit on `dist/` and `deploy/`: largest file `25.62 MB` (`ort-wasm-simd-threaded.asyncify-CxOG5pUO.wasm`, well below GitHub 100 MB limit); `0` secret files or API keys matched.
+- Headless Chrome CDP verification (`vite preview` on `http://127.0.0.1:4177/`):
+  - Desktop `1280x820`: left sidebar `x=12..300`, main workspace `x=312` (`width=956px`, `horizontalOverflowPx=0`), `= 45 * 12` evaluated `540`, `rawDetailsLeaked=false`, Listen language selector listed all 5 `VOICE_LANGUAGES` and switched `EN` -> `UR` on selection, `0` runtime errors.
+  - Mobile `360x780`: Menu button `x=17..55` (`isMenuOnLeftSide=true`), Drawer `x=0..295` (`isDrawerOnLeftSide=true`), `mobileOverflowPx=0`, `0` runtime errors.

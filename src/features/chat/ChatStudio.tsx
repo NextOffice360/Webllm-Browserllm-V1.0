@@ -1295,9 +1295,12 @@ export default function ChatStudio({
     queryText: string,
     pinnedDocs: KnowledgeDoc[]
   ): Promise<{ contextText: string | null; citations: ChatCitation[] }> => {
+    // Hard gate (retrieval layer): when Automatic Knowledge Grounding is OFF,
+    // NO document may enter context/citations — not via auto-RAG, not via
+    // pinned @ sources, not via inline @Title mentions. The toggle is the
+    // single authority; the UI cannot bypass it.
+    if (!useKnowledgeBase) return { contextText: null, citations: [] };
     const pinnedIds = new Set(pinnedDocs.map((d) => d.id).filter((id): id is number => id != null));
-    const shouldSearchKb = useKnowledgeBase || pinnedIds.size > 0;
-    if (!shouldSearchKb) return { contextText: null, citations: [] };
 
     const allChunks = await db.knowledgeChunks.toArray();
     if (allChunks.length === 0) return { contextText: null, citations: [] };
@@ -2437,12 +2440,12 @@ export default function ChatStudio({
                   className={cx(
                     'group relative text-body-regular text-text-primary',
                     msg.role === 'user'
-                      ? 'max-w-[85%] rounded-2xl border border-accent-500/35 bg-accent-500/12 px-3.5 py-2.5 sm:max-w-[80%] sm:px-4 sm:py-3'
-                      : 'min-w-0 flex-1 rounded-2xl border border-separator-border bg-background-secondary-default px-3.5 py-3 sm:px-4 sm:py-3.5'
+                      ? 'max-w-[85%] rounded-2xl border border-accent-500/30 bg-accent-500/10 px-3.5 py-2.5 sm:max-w-[75%] sm:px-4'
+                      : 'min-w-0 flex-1 pt-0.5'
                   )}
                 >
                   {showLiveTrace && (
-                    <div className="mb-2.5 space-y-2 border-b border-separator-border pb-2.5">
+                    <div className="mb-2.5 space-y-2">
                       <AgentThinking
                         variant={thinkingVariant}
                         tone="accent"
@@ -2456,7 +2459,11 @@ export default function ChatStudio({
                         showTimer={true}
                       />
                       {executionSteps.length > 0 && (
-                        <ExecutionTimeline title="Execution Trace" steps={executionSteps} defaultExpanded />
+                        <ExecutionTimeline
+                          title="Execution Trace"
+                          steps={executionSteps}
+                          defaultExpanded={false}
+                        />
                       )}
                     </div>
                   )}
@@ -2504,15 +2511,37 @@ export default function ChatStudio({
                             )}
                           </button>
 
-                          <Dropdown>
-                            <DropdownTrigger
-                              aria-label="Listen to reply in different languages"
-                              className={cx(
-                                'inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-caption-2-medium transition',
+                          <div
+                            className={cx(
+                              'inline-flex items-center overflow-hidden rounded-xl border transition',
+                              speakingIdx === idx
+                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-500'
+                                : 'border-border-button-default bg-background-secondary-default text-text-secondary'
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (speakingIdx === idx) {
+                                  stopSpeaking();
+                                  setSpeakingIdx(null);
+                                } else {
+                                  speakText(msg.content, settings.voiceLang, {
+                                    rate: settings.ttsRate,
+                                    voiceUri: settings.ttsVoiceUri || undefined,
+                                    onStart: () => setSpeakingIdx(idx),
+                                    onEnd: () =>
+                                      setSpeakingIdx((curr) => (curr === idx ? null : curr)),
+                                    onNotice: (m) => toast.info(m),
+                                  });
+                                }
+                              }}
+                              title={
                                 speakingIdx === idx
-                                  ? 'bg-amber-500/15 text-amber-500 border border-amber-500/40'
-                                  : 'bg-background-secondary-default text-text-tertiary border border-border-button-default hover:text-text-primary group-hover:opacity-100'
-                              )}
+                                  ? 'Stop listening'
+                                  : `Listen in ${VOICE_LANGUAGES.find((l) => l.code === settings.voiceLang)?.label ?? settings.voiceLang}`
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-caption-2-medium hover:text-text-primary"
                             >
                               {speakingIdx === idx ? (
                                 <>
@@ -2523,63 +2552,74 @@ export default function ChatStudio({
                                 <>
                                   <Volume2 className="size-3.5" />
                                   <span>Listen</span>
-                                  <ChevronDown className="size-3.5 opacity-75" />
                                 </>
                               )}
-                            </DropdownTrigger>
-                            <DropdownPopover aria-label="TTS Language Options" placement="bottom end">
-                              <DropdownGroup label="Language">
-                                {VOICE_LANGUAGES.map((lang) => (
-                                  <DropdownItem
-                                    key={lang.code}
-                                    onSelect={() => {
-                                      if (speakingIdx === idx) {
-                                        stopSpeaking();
-                                        setSpeakingIdx(null);
-                                      } else {
-                                        speakText(msg.content, lang.code as VoiceLanguageCode, {
-                                          rate: settings.ttsRate,
-                                          voiceUri: settings.ttsVoiceUri || undefined,
-                                          onStart: () => setSpeakingIdx(idx),
-                                          onEnd: () => setSpeakingIdx((curr) => (curr === idx ? null : curr)),
-                                          onNotice: (m) => toast.info(m),
-                                        });
-                                      }
-                                    }}
-                                  >
-                                    <span className="flex items-center justify-between gap-2 w-full">
-                                      <span className="flex items-center gap-2">
-                                        {speakingIdx === idx && <VolumeX className="size-3.5 text-amber-500" />}
-                                        {!speakingIdx && <Volume2 className="size-3.5" />}
-                                        <span className="font-medium">{lang.label}</span>
-                                      </span>
-                                      {speakingIdx === idx && (
-                                        <span className="text-caption-2 text-amber-500">Playing…</span>
-                                      )}
-                                    </span>
-                                  </DropdownItem>
-                                ))}
-                              </DropdownGroup>
-                              {speakingIdx === idx && (
-                                <DropdownDivider />
-                              )}
-                              {speakingIdx === idx && (
-                                <DropdownGroup label="Actions">
-                                  <DropdownItem
-                                    onSelect={() => {
-                                      stopSpeaking();
-                                      setSpeakingIdx(null);
-                                    }}
-                                  >
-                                    <span className="flex items-center gap-2 text-status-rose-text">
-                                      <VolumeX className="size-3.5" />
-                                      Stop Playback
-                                    </span>
-                                  </DropdownItem>
+                            </button>
+
+                            <Dropdown>
+                              <DropdownTrigger
+                                aria-label="Change speech playback language"
+                                className="inline-flex items-center gap-1 border-s border-separator-border/70 px-2 py-1 text-caption-2-semibold hover:bg-background-primary-default hover:text-text-primary"
+                              >
+                                <span>
+                                  {VOICE_LANGUAGES.find((l) => l.code === settings.voiceLang)
+                                    ?.shortLabel ?? 'LANG'}
+                                </span>
+                                <ChevronDown className="size-3 opacity-80" />
+                              </DropdownTrigger>
+                              <DropdownPopover aria-label="Listen Language Selector" placement="bottom start">
+                                <DropdownGroup label="Listen Language">
+                                  {VOICE_LANGUAGES.map((lang) => {
+                                    const isSelectedLang = settings.voiceLang === lang.code;
+                                    return (
+                                      <DropdownItem
+                                        key={lang.code}
+                                        onSelect={() => {
+                                          updateSettings({
+                                            voiceLang: lang.code as VoiceLanguageCode,
+                                          });
+                                          stopSpeaking();
+                                          speakText(msg.content, lang.code as VoiceLanguageCode, {
+                                            rate: settings.ttsRate,
+                                            voiceUri: settings.ttsVoiceUri || undefined,
+                                            onStart: () => setSpeakingIdx(idx),
+                                            onEnd: () =>
+                                              setSpeakingIdx((curr) => (curr === idx ? null : curr)),
+                                            onNotice: (m) => toast.info(m),
+                                          });
+                                        }}
+                                      >
+                                        <span className="flex w-full items-center justify-between gap-3">
+                                          <span className="font-medium">{lang.label}</span>
+                                          {isSelectedLang && (
+                                            <RiCheckLine className="size-3.5 shrink-0 text-accent-500" />
+                                          )}
+                                        </span>
+                                      </DropdownItem>
+                                    );
+                                  })}
                                 </DropdownGroup>
-                              )}
-                            </DropdownPopover>
-                          </Dropdown>
+                                {speakingIdx === idx && (
+                                  <>
+                                    <DropdownDivider />
+                                    <DropdownGroup label="Playback">
+                                      <DropdownItem
+                                        onSelect={() => {
+                                          stopSpeaking();
+                                          setSpeakingIdx(null);
+                                        }}
+                                      >
+                                        <span className="flex items-center gap-2 text-status-rose-text">
+                                          <VolumeX className="size-3.5" />
+                                          Stop Playback
+                                        </span>
+                                      </DropdownItem>
+                                    </DropdownGroup>
+                                  </>
+                                )}
+                              </DropdownPopover>
+                            </Dropdown>
+                          </div>
                         </div>
                       )}
                 </div>

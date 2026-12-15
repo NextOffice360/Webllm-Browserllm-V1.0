@@ -25,7 +25,7 @@ export function ExecutionTimeline({
   title = 'Execution Trace',
   steps,
   className,
-  defaultExpanded = true,
+  defaultExpanded = false,
 }: ExecutionTimelineProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   if (steps.length === 0) return null;

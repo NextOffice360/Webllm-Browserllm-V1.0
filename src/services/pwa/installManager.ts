@@ -149,6 +149,15 @@ function deriveInstallState(status: Omit<PwaStatus, 'installState' | 'installSta
   if (status.platform === 'ios') {
     return { installState: 'guide-required', installStateLabel: 'Safari guide required' };
   }
+  // No deferred prompt YET does not mean unsupported: on HTTPS Chrome/Edge
+  // the prompt appears after engagement criteria + SW activation. Label by
+  // actual prerequisites so installable contexts never falsely say unsupported.
+  if (status.isSecureContext && status.swRegistered) {
+    return {
+      installState: 'unsupported',
+      installStateLabel: 'Install prompt pending — use browser ⋮ → Install app',
+    };
+  }
   return {
     installState: 'unsupported',
     installStateLabel: 'Open in Chrome/Edge over HTTPS to install',

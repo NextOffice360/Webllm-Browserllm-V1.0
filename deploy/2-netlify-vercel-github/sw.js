@@ -1,4 +1,4 @@
-const CACHE_NAME = 'localmind-pwa-shell-v5';
+const CACHE_NAME = 'localmind-pwa-shell-v6';
 const APP_SHELL_FILES = [
   './',
   './index.html',
@@ -17,6 +17,13 @@ self.addEventListener('install', (event) => {
       .catch(() => {})
       .then(() => self.skipWaiting())
   );
+});
+
+// Allow Settings → "Apply waiting update" to activate a new SW immediately.
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
